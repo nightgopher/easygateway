@@ -103,3 +103,18 @@ func TestParseCodexModelsRejectsEmpty(t *testing.T) {
 	}
 	_ = json.Valid([]byte(`{}`))
 }
+
+// 后端对未开放清单的账号返回空数组，此时必须回退静态目录而不是清空路由。
+func TestChatGPTModelCatalogFallsBackToStatic(t *testing.T) {
+	setChatGPTModelCatalog(nil)
+	t.Cleanup(func() { setChatGPTModelCatalog(nil) })
+	got := ChatGPTModelCatalog()
+	if len(got) != len(chatGPTModelCatalog) {
+		t.Fatalf("fallback catalog = %d models, want %d", len(got), len(chatGPTModelCatalog))
+	}
+	for i := range chatGPTModelCatalog {
+		if got[i].ID != chatGPTModelCatalog[i].ID {
+			t.Errorf("fallback[%d].ID = %q, want %q", i, got[i].ID, chatGPTModelCatalog[i].ID)
+		}
+	}
+}
