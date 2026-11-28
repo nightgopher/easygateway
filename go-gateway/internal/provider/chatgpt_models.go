@@ -23,12 +23,16 @@ var (
 )
 
 // ChatGPTModelCatalog returns the live catalog fetched from the Codex backend
-// when one is available, falling back to the curated static catalog.
+// when one is available, falling back to the curated static catalog (the
+// backend returns an empty list for accounts without catalog access).
 func ChatGPTModelCatalog() []ChatGPTModel {
 	chatGPTCatalogMu.RLock()
 	live := chatGPTCatalogDynamic
 	chatGPTCatalogMu.RUnlock()
-	return cloneChatGPTCatalog(live)
+	if len(live) > 0 {
+		return cloneChatGPTCatalog(live)
+	}
+	return cloneChatGPTCatalog(chatGPTModelCatalog)
 }
 
 func setChatGPTModelCatalog(models []ChatGPTModel) {
