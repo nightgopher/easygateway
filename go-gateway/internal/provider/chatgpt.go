@@ -41,12 +41,37 @@ type ChatGPTModel struct {
 }
 
 var chatGPTModelCatalog = []ChatGPTModel{
+	// GPT-6.2 家族：2026-11 上游最新（官方 bundled 目录 visibility=list）。
+	{
+		ID:              "gpt-6.2-sol",
+		Name:            "GPT-6.2-Sol",
+		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
+		InputModalities: []string{"text", "image"},
+		MaxInputTokens:  500000,
+		MaxOutputTokens: 128000,
+	},
+	{
+		ID:              "gpt-6.2-astra",
+		Name:            "GPT-6.2-Astra",
+		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
+		InputModalities: []string{"text", "image"},
+		MaxInputTokens:  272000,
+		MaxOutputTokens: 128000,
+	},
 	{
 		ID:              "gpt-6.1-sol",
 		Name:            "GPT-6.1 Sol",
 		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
 		InputModalities: []string{"text", "image"},
 		MaxInputTokens:  272000,
+		MaxOutputTokens: 128000,
+	},
+	{
+		ID:              "gpt-6.1-terra",
+		Name:            "GPT-6.1 Terra",
+		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
+		InputModalities: []string{"text", "image"},
+		MaxInputTokens:  500000,
 		MaxOutputTokens: 128000,
 	},
 	// GPT-6 家族。Codex 订阅端点只接受 sol/luna/astra：gpt-6-terra 不存在，
@@ -95,6 +120,15 @@ var chatGPTModelCatalog = []ChatGPTModel{
 	{
 		ID:              "gpt-5.6-luna",
 		Name:            "GPT-5.6 Luna",
+		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
+		InputModalities: []string{"text", "image"},
+		MaxInputTokens:  272000,
+		MaxOutputTokens: 128000,
+	},
+	// GPT-5.5：legacy 编码模型，官方 bundled 目录仍列为 visible。
+	{
+		ID:              "gpt-5.5",
+		Name:            "GPT-5.5",
 		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
 		InputModalities: []string{"text", "image"},
 		MaxInputTokens:  272000,
