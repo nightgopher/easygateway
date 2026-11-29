@@ -23,7 +23,12 @@ func NewAnthropicProvider(config *Config) *AnthropicProvider {
 	if requestTimeout <= 0 {
 		requestTimeout = defaultRequestTimeout
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 出口按 providers.yaml 的 proxy 声明构造；声明非法（加载期已校验）时回退
+	// 默认传输层，保持环境变量行为。
+	transport, err := TransportWithProxy(config.Proxy)
+	if err != nil {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+	}
 	transport.ResponseHeaderTimeout = requestTimeout
 	return &AnthropicProvider{
 		config: config,

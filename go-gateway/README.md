@@ -572,6 +572,58 @@ OpenAI 兼容 Provider 的请求超时默认是 120 秒。需要承载长推理�
 Antigravity Provider 为知识飞轮的长请求设置了 900 秒。这个值只控制 Provider HTTP 客户端的墙钟超时，
 调用方的取消信号仍然优先生效。
 
+### Provider 出口代理（`proxy` 字段）
+
+不同上游对网络出口的要求不同（地区封锁、内外网隔离），走不走代理应当是每家
+Provider 的显式配置，而不是被全局环境变量隐式决定。`providers.yaml` 的 Provider
+节点支持 `proxy` 字段，对所有类型（openai / anthropic / chatgpt / systemone）生效：
+
+```yaml
+providers:
+  # 不写 proxy：沿用环境变量行为（HTTP_PROXY / HTTPS_PROXY / NO_PROXY），
+  # 与历史版本兼容。
+  - name: domestic
+    type: openai
+    url: https://api.example.cn/v1/chat/completions
+    api_key_env: EXAMPLE_KEY
+
+  # proxy: direct —— 显式直连，无论环境变量怎么设置都不走代理。
+  - name: cn-direct
+    type: openai
+    url: https://api.example.cn/v1/chat/completions
+    api_key_env: EXAMPLE_KEY
+    proxy: direct
+
+  # proxy: <URL> —— 钉死该代理出口（http/https/socks5/socks5h）。
+  - name: region-locked
+    type: systemone
+    url: https://upstream.example.com/v1/systemone
+    allow_no_key: true
+    proxy: http://127.0.0.1:7890
+```
+
+说明：
+
+- 合法性在配置加载期校验，写错（非法 URL、不支持的 scheme）会直接报出
+  provider 名并拒绝整份配置；
+- 每个实例独享传输层与连接池；配置热重载后按新声明重建，在途请求继续用旧
+  传输层直至完成；
+- chatgpt 类型未声明 `proxy` 时沿用历史行为（`HTTP_PROXY` → `HTTPS_PROXY` →
+  `https_proxy`），已有部署升级后无需改动。
+
+### 配置热加载（编辑保存即生效）
+
+`providers.yaml` 内容变化时网关自动重新装载，编辑保存后约 2 秒内生效，无需
+重启、无需发信号。行为约定：
+
+- 新增 / 调整 provider、模型、链与 `proxy` 声明都会应用；`.env` 里的 API key
+  变化仍需重启进程（环境变量不随文件热读）；
+- 配置写坏（YAML 语法错、引用不存在的模型等）时保留上一份可用配置，错误写入
+  日志与 `GET /admin/config/status`，文件修好后自动恢复装载；
+- 内容不变的重命名、touch、权限变更不会触发重载；
+- `SIGHUP` 与 `POST /admin/config/reload` 保留为手动触发方式，
+  `GET /admin/config/status` 可查看当前 generation 与最近一次错误。
+
 ---
 
 ## 环境变量
