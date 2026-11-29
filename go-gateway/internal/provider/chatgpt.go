@@ -100,40 +100,6 @@ var chatGPTModelCatalog = []ChatGPTModel{
 		MaxInputTokens:  272000,
 		MaxOutputTokens: 128000,
 	},
-	// GPT-5.6 家族仍在上游服务，保留以兼容既有客户端配置。
-	{
-		ID:              "gpt-5.6-sol",
-		Name:            "GPT-5.6 Sol",
-		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
-		InputModalities: []string{"text", "image"},
-		MaxInputTokens:  272000,
-		MaxOutputTokens: 128000,
-	},
-	{
-		ID:              "gpt-5.6-terra",
-		Name:            "GPT-5.6 Terra",
-		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
-		InputModalities: []string{"text", "image"},
-		MaxInputTokens:  272000,
-		MaxOutputTokens: 128000,
-	},
-	{
-		ID:              "gpt-5.6-luna",
-		Name:            "GPT-5.6 Luna",
-		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
-		InputModalities: []string{"text", "image"},
-		MaxInputTokens:  272000,
-		MaxOutputTokens: 128000,
-	},
-	// GPT-5.5：legacy 编码模型，官方 bundled 目录仍列为 visible。
-	{
-		ID:              "gpt-5.5",
-		Name:            "GPT-5.5",
-		Capabilities:    []string{CapabilityText, CapabilityVision, CapabilityToolCall, CapabilityStreaming, CapabilityReasoning},
-		InputModalities: []string{"text", "image"},
-		MaxInputTokens:  272000,
-		MaxOutputTokens: 128000,
-	},
 }
 
 func chatGPTUpstreamModel(modelID string) string {
