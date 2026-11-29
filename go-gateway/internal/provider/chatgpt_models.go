@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -171,6 +172,7 @@ func codexString(m map[string]any, keys ...string) string {
 
 // mergeChatGPTCatalog 以账号实际可用清单为准；静态回退目录里有 curated
 // 元数据（能力、上下文窗口）的条目沿用 curated 版本，新 slug 用通用元数据。
+// GPT-5.x 及更早的 slug 已淘汰，动态目录里出现也不纳入。
 func mergeChatGPTCatalog(slugs []string) []ChatGPTModel {
 	curated := make(map[string]ChatGPTModel, len(chatGPTModelCatalog))
 	for _, m := range chatGPTModelCatalog {
@@ -179,7 +181,7 @@ func mergeChatGPTCatalog(slugs []string) []ChatGPTModel {
 	out := make([]ChatGPTModel, 0, len(slugs))
 	seen := make(map[string]bool, len(slugs))
 	for _, slug := range slugs {
-		if seen[slug] {
+		if seen[slug] || legacyChatGPTSlug(slug) {
 			continue
 		}
 		seen[slug] = true
@@ -197,6 +199,17 @@ func mergeChatGPTCatalog(slugs []string) []ChatGPTModel {
 		})
 	}
 	return out
+}
+
+// legacyChatGPTSlug 报告一个已被淘汰的 GPT slug（GPT-5.x 及更早）。
+func legacyChatGPTSlug(slug string) bool {
+	slug = strings.ToLower(slug)
+	for _, prefix := range []string{"gpt-4", "gpt-4o", "o1", "o3", "o4", "gpt-5"} {
+		if slug == prefix || strings.HasPrefix(slug, prefix+"-") || strings.HasPrefix(slug, prefix+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeChatGPTSlugList 保留给未来的元数据扩展使用；当前条目元数据
