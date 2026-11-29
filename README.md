@@ -129,7 +129,7 @@ gateway provider presets                     # 查看内置 preset
 gateway provider add --models deepseek-chat,deepseek-reasoner deepseek sk-xxx
 ```
 
-它会：把 preset 条目插入 `providers.yaml`（文本级插入，已有注释不动）→ 把 API Key 追加到同目录 `.env` → 提示热重载命令（`kill -HUP <pid>` 或 `POST /admin/config/reload`），无需重启。模型清单用 `--models` 显式给出，preset 不内置易过期的模型目录。
+它会：把 preset 条目插入 `providers.yaml`（文本级插入，已有注释不动）→ 把 API Key 追加到同目录 `.env` → 提示热重载命令（编辑保存自动生效；也可 `kill -HUP <pid>` 或 `POST /admin/config/reload` 手动触发），无需重启。模型清单用 `--models` 显式给出，preset 不内置易过期的模型目录。
 
 也可以手动编辑 `providers.yaml` 文件：
 

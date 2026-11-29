@@ -36,11 +36,17 @@ func NewSystemOneProvider(cfg *Config, allowNoKey bool) *SystemOneProvider {
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
-	return &SystemOneProvider{config: cfg, allowNoKey: allowNoKey, client: &http.Client{
+	client := &http.Client{
 		Timeout: timeout,
 		// A provider redirect must not forward workspace credentials elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	// 出口按 providers.yaml 的 proxy 声明构造；声明非法（加载期已校验）时保持
+	// 默认 client 的环境变量行为。
+	if transport, err := TransportWithProxy(cfg.Proxy); err == nil {
+		client.Transport = transport
+	}
+	return &SystemOneProvider{config: cfg, allowNoKey: allowNoKey, client: client}
 }
 
 func (p *SystemOneProvider) Name() string                   { return p.config.Name }

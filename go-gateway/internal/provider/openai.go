@@ -198,8 +198,13 @@ func (p *OpenAIProvider) requestTimeout() time.Duration {
 
 func NewOpenAIProvider(config *Config) *OpenAIProvider {
 	// 不用 http.Client.Timeout：它把整个流式 body 读取计入总时长，长生成会被
-	// 整体砍断。改为 ResponseHeaderTimeout 限制首字节，流式停滞由看门狗中止
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 整体砍断。改为 ResponseHeaderTimeout 限制首字节，流式停滞由看门狗中止。
+	// 出口按 providers.yaml 的 proxy 声明构造；声明非法（加载期已校验，正常到
+	// 不了这里）时回退默认传输层，保持环境变量行为。
+	transport, err := TransportWithProxy(config.Proxy)
+	if err != nil {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+	}
 	transport.ResponseHeaderTimeout = config.RequestTimeout
 	if config.RequestTimeout <= 0 {
 		transport.ResponseHeaderTimeout = defaultRequestTimeout

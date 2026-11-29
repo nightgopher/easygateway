@@ -422,6 +422,11 @@ type Config struct {
 	UseBearer      bool
 	RequestTimeout time.Duration
 
+	// Proxy 是 providers.yaml 的 per-provider 出口声明（"" / "direct" / 绝对
+	// URL）。"" 沿用环境变量行为；"direct" 强制直连；URL 钉死该代理。语义与
+	// 构造见 TransportWithProxy；声明合法性在 providers.yaml 加载期已校验。
+	Proxy string
+
 	// FirstOutputTimeout / ReasoningFirstOutputTimeout 是 per-provider 首字超时
 	// 覆盖，来自 providers.yaml（0 表示沿用全局路由策略）。思考请求走 Reasoning
 	// 档，其余走 FirstOutput 档，语义与 ROUTING_*_FIRST_OUTPUT_SECONDS 一致。

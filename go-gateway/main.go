@@ -169,6 +169,9 @@ func main() {
 		logger.Fatalf("Failed to load providers.yaml: %v", err)
 	}
 	watchConfigReload(shutdownSignals, reloader, logger)
+	// 编辑保存 providers.yaml 即自动生效；SIGHUP 与 /admin/config/reload 保留
+	// 为手动触发方式。
+	watchConfigFile(shutdownSignals, reloader, configPath, configWatchInterval, logger)
 	safego.Go(logger, "easycode catalog", func() { easycodeCatalog.run(shutdownSignals) })
 	startModelDoctor(shutdownSignals, router, time.Duration(cfg.ModelHealthIntervalSeconds)*time.Second, cfg.ModelHealthProbeAnonymous, logger)
 

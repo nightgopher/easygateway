@@ -21,6 +21,10 @@ type ProviderConfig struct {
 	APIKeyEnv             string `yaml:"api_key_env"`
 	AllowNoKey            bool   `yaml:"allow_no_key,omitempty"`
 	RequestTimeoutSeconds int    `yaml:"request_timeout_seconds,omitempty"`
+	// Proxy 是 per-provider 出口声明（"" / direct / 绝对 URL）：不同上游对地区
+	// 和网络出口的要求不同，走不走代理应该是每家自己的显式配置，而不是全局
+	// 环境变量隐式决定。语义见 TransportWithProxy；合法性在加载期校验。
+	Proxy string `yaml:"proxy,omitempty"`
 	// 首字超时的 per-provider 覆盖（秒，0 表示沿用全局路由策略）。思考档
 	// 覆盖解决始终思考模型在长思考时被全局默认首字期限砍断的问题。
 	FirstOutputTimeoutSeconds          int    `yaml:"first_output_timeout_seconds,omitempty"`
@@ -83,7 +87,7 @@ func NewProviderRegistry() *ProviderRegistry {
 	r.Register("anthropic", NewAnthropicProviderFromConfig)
 	r.Register("chatgpt", NewChatGPTProviderFromConfig)
 	r.Register("systemone", func(cfg *ProviderConfig) (Provider, error) {
-		return NewSystemOneProvider(&Config{Name: cfg.Name, URL: cfg.URL, APIKey: providerAPIKeyFromEnv(cfg.APIKeyEnv), RequestTimeout: time.Duration(cfg.RequestTimeoutSeconds) * time.Second}, cfg.AllowNoKey), nil
+		return NewSystemOneProvider(&Config{Name: cfg.Name, URL: cfg.URL, APIKey: providerAPIKeyFromEnv(cfg.APIKeyEnv), RequestTimeout: time.Duration(cfg.RequestTimeoutSeconds) * time.Second, Proxy: cfg.Proxy}, cfg.AllowNoKey), nil
 	})
 
 	return r
@@ -134,6 +138,9 @@ func parseProvidersConfig(data []byte) (*ProvidersConfig, error) {
 		if p.RateLimitScope != "" && p.RateLimitScope != "model" && p.RateLimitScope != "channel" {
 			return nil, fmt.Errorf("provider %s: invalid rate_limit_scope %q", p.Name, p.RateLimitScope)
 		}
+		if err := validateProxySpec(p.Proxy); err != nil {
+			return nil, fmt.Errorf("provider %s: %w", p.Name, err)
+		}
 	}
 	return &cfg, nil
 }
@@ -149,6 +156,7 @@ func NewOpenAIProviderFromConfig(cfg *ProviderConfig) (Provider, error) {
 		Name:                        cfg.Name,
 		URL:                         cfg.URL,
 		APIKey:                      apiKey,
+		Proxy:                       cfg.Proxy,
 		RequestTimeout:              time.Duration(cfg.RequestTimeoutSeconds) * time.Second,
 		FirstOutputTimeout:          time.Duration(cfg.FirstOutputTimeoutSeconds) * time.Second,
 		ReasoningFirstOutputTimeout: time.Duration(cfg.ReasoningFirstOutputTimeoutSeconds) * time.Second,
@@ -166,6 +174,7 @@ func NewAnthropicProviderFromConfig(cfg *ProviderConfig) (Provider, error) {
 		Name:                        cfg.Name,
 		URL:                         cfg.URL,
 		APIKey:                      apiKey,
+		Proxy:                       cfg.Proxy,
 		FirstOutputTimeout:          time.Duration(cfg.FirstOutputTimeoutSeconds) * time.Second,
 		ReasoningFirstOutputTimeout: time.Duration(cfg.ReasoningFirstOutputTimeoutSeconds) * time.Second,
 	}), nil
@@ -174,19 +183,28 @@ func NewAnthropicProviderFromConfig(cfg *ProviderConfig) (Provider, error) {
 // NewChatGPTProviderFromConfig creates the subscription-backed provider. It
 // intentionally does not use api_key_env: credentials come from Codex CLI or
 // Pi's OAuth auth.json instead of an API key.
-func NewChatGPTProviderFromConfig(_ *ProviderConfig) (Provider, error) {
-	proxyURL := os.Getenv("HTTP_PROXY")
-	if proxyURL == "" {
-		proxyURL = os.Getenv("HTTPS_PROXY")
+func NewChatGPTProviderFromConfig(cfg *ProviderConfig) (Provider, error) {
+	// providers.yaml 的 proxy 声明优先；未声明时沿用历史行为（HTTP_PROXY →
+	// HTTPS_PROXY → https_proxy），既有部署升级后不需要改配置。
+	proxySpec := cfg.Proxy
+	if proxySpec == "" {
+		proxySpec = envProxySpec()
 	}
-	if proxyURL == "" {
-		proxyURL = os.Getenv("https_proxy")
-	}
-	chatgpt := NewChatGPTProviderWithAuthPath(proxyURL, os.Getenv("CHATGPT_AUTH_FILE"))
+	chatgpt := NewChatGPTProviderWithAuthPath(proxySpec, os.Getenv("CHATGPT_AUTH_FILE"))
 	if !chatgpt.IsHealthy(context.Background()) {
 		return nil, fmt.Errorf("ChatGPT OAuth credential is unavailable")
 	}
 	return chatgpt, nil
+}
+
+// envProxySpec 返回 ChatGPT 订阅链路的历史环境变量代理声明（"" 表示无）。
+func envProxySpec() string {
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "https_proxy"} {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func providerAPIKeyFromEnv(envKey string) string {

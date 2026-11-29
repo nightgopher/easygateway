@@ -223,11 +223,18 @@ func NewChatGPTProviderWithAuthPath(proxyURL, authPath string) *ChatGPTProvider 
 
 	// Clone the default transport so direct connections still honor the normal
 	// system proxy/TLS settings. An explicit provider proxy takes precedence.
+	// proxyURL 支持与 providers.yaml proxy 一致的三种语义："" 环境变量、
+	// "direct" 显式直连、绝对 URL 钉死代理。
 	transport := &http.Transport{}
 	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
 		transport = defaultTransport.Clone()
 	}
-	if proxyURL != "" {
+	switch proxyURL {
+	case "":
+		// 环境变量行为（克隆自 DefaultTransport）。
+	case ProxySpecDirect:
+		transport.Proxy = nil
+	default:
 		if proxy, err := url.Parse(proxyURL); err == nil {
 			transport.Proxy = http.ProxyURL(proxy)
 		}
