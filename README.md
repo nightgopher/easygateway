@@ -2,6 +2,8 @@
 
 个人 AI 基础设施网关，用 Go 编写：把所有 AI 应用接到一个统一入口，按模型能力调度多个提供商，并提供原生桌面管理端、EasyCode 账号渠道、技能市场、记忆与常驻助理。对外支持 OpenAI Chat Completions、Anthropic Messages、OpenAI Responses API 三套协议，自动 fallback 与熔断恢复。
 
+官网：[hwj123hwj.asia](https://hwj123hwj.asia/) | [下载中心](https://hwj123hwj.asia/download/) | [在线文档](https://hwj123hwj.asia/docs/gateway_overview/)
+
 ## 核心功能
 
 - **统一接入**：一个端点、一套密钥接入 Claude Code、Codex CLI、Pi 等所有 AI 应用；三协议兼容，支持流式、工具调用与多模态。
@@ -22,7 +24,7 @@
 ### Linux / macOS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nightgopher/easygateway/main/scripts/install.sh | bash
+curl -fsSL https://dl.hwj123hwj.asia/dl/easygateway/install.sh | bash
 ```
 
 安装脚本会自动完成：下载二进制 → 配置 PATH → 引导填入 API Key → 完成。配置向导可逐个启用多个供应商，API Key 会掩码输入。重复运行会自动去除 PATH 中的重复安装项，并可在保留 Master Key 和自定义变量的前提下重新配置供应商。
