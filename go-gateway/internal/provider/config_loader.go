@@ -32,8 +32,33 @@ type ProviderConfig struct {
 	RateLimitScope                     string `yaml:"rate_limit_scope,omitempty"`
 	// Channel 是账号渠道名（type: channel 时必填）。账号渠道的凭据由交互式登录
 	// 产生，不存在 api_key_env，因此构造实例由 main 注入的工厂完成。
-	Channel string        `yaml:"channel,omitempty"`
-	Models  []ModelConfig `yaml:"models"`
+	Channel string `yaml:"channel,omitempty"`
+	// ModelDiscovery 开启后定期拉上游 /v1/models，把新出现的模型动态注册进路由、
+	// 已消失的自动下线；全程内存操作不回写 providers.yaml，手动登记的同名模型
+	// 始终权威。仅 openai 类型支持（合法性在 ValidateProvidersConfig 校验）。
+	ModelDiscovery *ModelDiscoveryConfig `yaml:"model_discovery,omitempty"`
+	Models         []ModelConfig         `yaml:"models"`
+}
+
+// ModelDiscoveryConfig 上游模型自动发现（openai 类型 provider 可选）。
+type ModelDiscoveryConfig struct {
+	// Enabled 是否开启。
+	Enabled bool `yaml:"enabled,omitempty"`
+	// IntervalSeconds 同步间隔（秒），<=0 时用默认 1800。
+	IntervalSeconds int `yaml:"interval_seconds,omitempty"`
+	// Include 白名单 glob（path.Match 语法），空 = 上游全部模型。
+	Include []string `yaml:"include,omitempty"`
+	// Exclude 黑名单 glob，优先于 Include。
+	Exclude []string `yaml:"exclude,omitempty"`
+	// CapabilityRules 按模型名模式给发现的模型补能力/模态，命中的规则依次叠加。
+	CapabilityRules []DiscoveredCapabilityRule `yaml:"capability_rules,omitempty"`
+}
+
+// DiscoveredCapabilityRule 给发现的模型按名字模式补充元数据。
+type DiscoveredCapabilityRule struct {
+	Match           string   `yaml:"match"`
+	Capabilities    []string `yaml:"capabilities,omitempty"`
+	InputModalities []string `yaml:"input_modalities,omitempty"`
 }
 
 // ChannelProviderFactory 由 main 注入：给定渠道名与模型 ID，构造一个绑定该模型的
