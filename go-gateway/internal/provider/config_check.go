@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,6 +117,9 @@ func ValidateProvidersConfig(cfg *ProvidersConfig, opts ValidationOptions) Confi
 			if _, ok := catalog.ResolveProvider(p.URL, p.Catalog); !ok {
 				add("warning", path+".catalog", "models.dev has no provider "+strconv.Quote(p.Catalog)+"; model metadata is not filled in")
 			}
+		}
+		if p.ModelDiscovery != nil {
+			validateModelDiscovery(path+".model_discovery", p, add, capabilities, modalities)
 		}
 		if (p.Type == "openai" || p.Type == "anthropic" || p.Type == "systemone") && opts.CheckEnvironment && providerAPIKeyFromEnv(p.APIKeyEnv) == "" {
 			level := "error"
@@ -246,4 +250,46 @@ func validateChainMembers(add func(level, path, message string), instances map[s
 func validProviderURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
+// validateModelDiscovery 校验 model_discovery 块：glob 必须能编译，能力/模态
+// 必须在白名单内，只有 openai 类型可开启。关闭的块同样校验——写坏的模式
+// 不该等开启那天才暴露。
+func validateModelDiscovery(base string, p ProviderConfig, add func(level, path, message string), capabilities, modalities map[string]bool) {
+	d := p.ModelDiscovery
+	if d.Enabled && p.Type != "openai" {
+		add("error", base, "only openai providers support model discovery")
+	}
+	if d.IntervalSeconds < 0 {
+		add("error", base+".interval_seconds", "must not be negative")
+	}
+	validateGlobs := func(field string, patterns []string) {
+		for i, pattern := range patterns {
+			if pattern == "" {
+				add("error", fmt.Sprintf("%s.%s[%d]", base, field, i), "must not be empty")
+				continue
+			}
+			if _, err := path.Match(pattern, "probe-model"); err != nil {
+				add("error", fmt.Sprintf("%s.%s[%d]", base, field, i), "invalid glob pattern: "+pattern)
+			}
+		}
+	}
+	validateGlobs("include", d.Include)
+	validateGlobs("exclude", d.Exclude)
+	for i, rule := range d.CapabilityRules {
+		rp := fmt.Sprintf("%s.capability_rules[%d]", base, i)
+		if _, err := path.Match(rule.Match, "probe-model"); err != nil {
+			add("error", rp+".match", "invalid glob pattern: "+rule.Match)
+		}
+		for _, c := range rule.Capabilities {
+			if !capabilities[c] {
+				add("error", rp+".capabilities", "unknown capability: "+c)
+			}
+		}
+		for _, m := range rule.InputModalities {
+			if !modalities[m] {
+				add("error", rp+".input_modalities", "unknown modality: "+m)
+			}
+		}
+	}
 }
