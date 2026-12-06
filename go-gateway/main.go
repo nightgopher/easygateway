@@ -178,6 +178,8 @@ func main() {
 	// 为手动触发方式。
 	watchConfigFile(shutdownSignals, reloader, configPath, configWatchInterval, logger)
 	safego.Go(logger, "easycode catalog", func() { easycodeCatalog.run(shutdownSignals) })
+	// 上游模型自动发现：为开启 model_discovery 的 openai provider 后台同步清单。
+	modelDiscovery := startModelDiscovery(shutdownSignals, router, nativeProviders, reloader, configPath, logger)
 	startModelDoctor(shutdownSignals, router, time.Duration(cfg.ModelHealthIntervalSeconds)*time.Second, cfg.ModelHealthProbeAnonymous, logger)
 
 	// 创建 Gin 引擎
@@ -376,6 +378,15 @@ func main() {
 			ids := make([]string, 0, len(models))
 			for _, model := range models {
 				ids = append(ids, model.ID)
+			}
+			c.JSON(http.StatusOK, gin.H{"status": "complete", "count": len(ids), "models": ids})
+		})
+		admin.POST("/providers/:name/models/refresh", func(c *gin.Context) {
+			name := c.Param("name")
+			ids, err := modelDiscovery.Refresh(c.Request.Context(), name)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
 			}
 			c.JSON(http.StatusOK, gin.H{"status": "complete", "count": len(ids), "models": ids})
 		})

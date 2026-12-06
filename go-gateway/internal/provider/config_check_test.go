@@ -27,6 +27,28 @@ func TestConfigCheckReportsStructuralErrors(t *testing.T) {
 		{"unknown channel", func(c *ProvidersConfig) { c.Providers[0].Type = "channel"; c.Providers[0].Channel = "not-a-channel" }, "unknown account channel"},
 		{"provider duplicate", func(c *ProvidersConfig) { c.Providers = append(c.Providers, c.Providers[0]) }, "provider name"},
 		{"negative timeout", func(c *ProvidersConfig) { c.Providers[0].RequestTimeoutSeconds = -1 }, "negative"},
+		{"discovery on non-openai", func(c *ProvidersConfig) {
+			c.Providers[0].Type = "anthropic"
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{Enabled: true}
+		}, "only openai providers support model discovery"},
+		{"discovery bad include glob", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{Enabled: true, Include: []string{"[a-"}}
+		}, "invalid glob pattern"},
+		{"discovery bad exclude glob", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{Enabled: true, Exclude: []string{"x-[z"}}
+		}, "invalid glob pattern"},
+		{"discovery bad rule glob", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{CapabilityRules: []DiscoveredCapabilityRule{{Match: "[b-"}}}
+		}, "invalid glob pattern"},
+		{"discovery unknown rule capability", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{CapabilityRules: []DiscoveredCapabilityRule{{Match: "*", Capabilities: []string{"vission"}}}}
+		}, "unknown capability"},
+		{"discovery unknown rule modality", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{CapabilityRules: []DiscoveredCapabilityRule{{Match: "*", InputModalities: []string{"images"}}}}
+		}, "unknown modality"},
+		{"discovery negative interval", func(c *ProvidersConfig) {
+			c.Providers[0].ModelDiscovery = &ModelDiscoveryConfig{Enabled: true, IntervalSeconds: -5}
+		}, "must not be negative"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
