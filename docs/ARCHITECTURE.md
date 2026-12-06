@@ -43,6 +43,9 @@ Admin API 是两者之间唯一的契约边界：网关不感知客户端的存�
 | `assistant` | 常驻助理：EasyAgent SDK，LLM 调用回环走网关自身 |
 | `skills` | custom-skills 技能市场的清单管理与符号链接同步 |
 | `piconfig` / `zcodeconfig` / `dshconfig` | 把网关模型清单同步进 Pi / ZCode / deepseek-harness 的客户端配置 |
+| `modelcatalog` / `catalogservice` | models.dev 模型元数据目录：解析与内嵌快照（`modelcatalog`），装载、磁盘缓存与后台刷新（`catalogservice`）；由 `provider` 在加载配置时只补全留空的字段 |
+| `planquota` / `quotaservice` | 套餐额度窗口：上游读取与解析（`planquota`），定时刷新与内存缓存（`quotaservice`） |
+| `configbundle` | 配置包的认证加密格式（scrypt + XChaCha20-Poly1305），供 `gateway config export / import` 使用 |
 
 数据红线（AGENTS.md）：Provider API Key 不进响应、日志、Admin API；Authorization、Token、密码永不落库；归档默认脱敏且有保留期。
 
