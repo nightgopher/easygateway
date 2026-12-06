@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nightgopher/easygateway/internal/corspolicy"
@@ -110,6 +111,13 @@ func ValidateProvidersConfig(cfg *ProvidersConfig, opts ValidationOptions) Confi
 		if p.AllowNoKey && p.Type != "openai" && p.Type != "systemone" {
 			add("error", path+".allow_no_key", "only supported by openai and systemone providers")
 		}
+		// 显式绑定到目录里没有的 provider 多半是写错了 id：不阻断加载，但要点出来，
+		// 否则这个 provider 会一直得不到补全而没有任何提示。目录未加载时不评。
+		if catalog := currentModelCatalog(); p.Catalog != "" && catalog != nil {
+			if _, ok := catalog.ResolveProvider(p.URL, p.Catalog); !ok {
+				add("warning", path+".catalog", "models.dev has no provider "+strconv.Quote(p.Catalog)+"; model metadata is not filled in")
+			}
+		}
 		if p.ModelDiscovery != nil {
 			validateModelDiscovery(path+".model_discovery", p, add, capabilities, modalities)
 		}
@@ -178,32 +186,65 @@ func ValidateProvidersConfig(cfg *ProvidersConfig, opts ValidationOptions) Confi
 	}
 	sort.Strings(chainNames)
 	for _, name := range chainNames {
-		members := cfg.Chains[name]
+		path := "chains." + name
 		if strings.TrimSpace(name) == "" || public[name] {
-			add("error", "chains."+name, "chain name must be nonempty and must not shadow a model or alias")
+			add("error", path, "chain name must be nonempty and must not shadow a model or alias")
 		}
 		if strings.HasPrefix(name, "easycode/") {
-			add("error", "chains."+name, "easycode/ is reserved for account-discovered model names")
+			add("error", path, "easycode/ is reserved for account-discovered model names")
 		}
-		if len(members) == 0 {
-			add("error", "chains."+name, "chain must not be empty")
+		validateChainMembers(add, instances, path, cfg.Chains[name])
+	}
+	// 方案里的链与 chains 用同一套规则校验：方案会被原样写回 chains，写不回去的
+	// 成员在保存时就该被拒绝，而不是等到切换方案时才失败。
+	profileNames := make([]string, 0, len(cfg.Profiles))
+	for name := range cfg.Profiles {
+		profileNames = append(profileNames, name)
+	}
+	sort.Strings(profileNames)
+	for _, name := range profileNames {
+		if strings.TrimSpace(name) == "" {
+			add("error", "profiles", "profile name must be nonempty")
 		}
-		seen := map[string]bool{}
-		for _, member := range members {
-			if !instances[member] {
-				if strings.HasPrefix(member, "easycode/") && len(member) > len("easycode/") && !strings.ContainsAny(member, "\r\n\t\x00") {
-					add("warning", "chains."+name, "EasyCode model availability is checked at runtime: "+member)
-				} else {
-					add("error", "chains."+name, "unknown provider instance: "+member)
-				}
+		if len(cfg.Profiles[name]) == 0 {
+			add("error", "profiles."+name, "profile must define at least one chain")
+		}
+		chainNames := make([]string, 0, len(cfg.Profiles[name]))
+		for chain := range cfg.Profiles[name] {
+			chainNames = append(chainNames, chain)
+		}
+		sort.Strings(chainNames)
+		for _, chain := range chainNames {
+			path := "profiles." + name + "." + chain
+			if strings.TrimSpace(chain) == "" || public[chain] || strings.HasPrefix(chain, "easycode/") {
+				add("error", path, "chain name must be nonempty, must not shadow a model or alias, and easycode/ is reserved")
 			}
-			if seen[member] {
-				add("error", "chains."+name, "duplicate provider instance: "+member)
-			}
-			seen[member] = true
+			validateChainMembers(add, instances, path, cfg.Profiles[name][chain])
 		}
 	}
 	return r
+}
+
+// validateChainMembers 检查一条链（或方案里的链）的成员：非空、都是已注册的 provider
+// 实例、不重复。easycode/ 前缀的成员要登录后才知道是否可用，只给警告。
+func validateChainMembers(add func(level, path, message string), instances map[string]bool, path string, members []string) {
+	if len(members) == 0 {
+		add("error", path, "chain must not be empty")
+	}
+	seen := map[string]bool{}
+	for _, member := range members {
+		if !instances[member] {
+			if strings.HasPrefix(member, "easycode/") && len(member) > len("easycode/") && !strings.ContainsAny(member, "\r\n\t\x00") {
+				add("warning", path, "EasyCode model availability is checked at runtime: "+member)
+			} else {
+				add("error", path, "unknown provider instance: "+member)
+			}
+		}
+		if seen[member] {
+			add("error", path, "duplicate provider instance: "+member)
+		}
+		seen[member] = true
+	}
 }
 
 func validProviderURL(raw string) bool {

@@ -227,7 +227,7 @@ func (g *modelDiscoveryRegistry) Refresh(ctx context.Context, name string) ([]st
 
 // registryScanInterval 注册表定期扫描 providers.yaml 的间隔：配置里新开启
 // model_discovery 的渠道在最多一个周期内自动补启 runner，无需重启网关。
-// var 供测试缩短。
+// 测试在调用 startModelDiscovery 之前改短它；启动时取值，之后不再读取。
 var registryScanInterval = time.Minute
 
 // startModelDiscovery 为 providers.yaml 里开启 model_discovery 的 openai
@@ -245,8 +245,11 @@ func startModelDiscovery(ctx context.Context, router, native *provider.Router, r
 	}
 	// 运行中新开启 discovery 的渠道由扫描器补启；已关闭的渠道保留 runner
 	// （其下一轮 sync 清空动态模型，配置恢复后自愈），不重复补启。
+	// 扫描间隔在启动协程之前读取：被取消的协程仍可能晚一步才跑起来，那时
+	// 再去读 registryScanInterval 会与测试改写它撞上。
+	scanInterval := registryScanInterval
 	safego.Go(logger, "model discovery registry", func() {
-		registry.watchSpawn(ctx, router, native, reloader, configPath, logger)
+		registry.watchSpawn(ctx, scanInterval, router, native, reloader, configPath, logger)
 	})
 	return registry
 }
@@ -276,8 +279,8 @@ func (g *modelDiscoveryRegistry) spawnRunner(ctx context.Context, pc *provider.P
 
 // watchSpawn 定期扫描 providers.yaml，给新开启 discovery 的 provider 补启
 // runner。加载失败静默跳过（YAML 重载器会另行报告配置错误）。
-func (g *modelDiscoveryRegistry) watchSpawn(ctx context.Context, router, native *provider.Router, reloader *provider.ConfigReloader, configPath string, logger *log.Logger) {
-	ticker := time.NewTicker(registryScanInterval)
+func (g *modelDiscoveryRegistry) watchSpawn(ctx context.Context, scanInterval time.Duration, router, native *provider.Router, reloader *provider.ConfigReloader, configPath string, logger *log.Logger) {
+	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 	for {
 		select {

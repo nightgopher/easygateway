@@ -29,6 +29,7 @@ type App struct {
 	statsHistory                                                          StatsHistory
 	usage                                                                 Usage
 	statsDays                                                             int
+	planQuotas                                                            PlanQuotas
 	providers                                                             []Provider
 	channels                                                              []AccountChannel
 	channelLogin                                                          *ChannelLogin
@@ -39,15 +40,31 @@ type App struct {
 	CopyText                                                              func(string)
 	models                                                                []Model
 	routes                                                                []Route
+	routingProfiles                                                       []RoutingProfile
+	activeProfile, profileDraft                                           string
 	logs                                                                  []Log
 	logLimit, logFilter, providerFilter                                   string
 	logSelected                                                           int
 	table                                                                 ui.ListState
 	logSort                                                               ui.SortOrder
 	logSplitHeight                                                        float32
+	sessions                                                              Sessions
+	sessionFilter                                                         string
+	sessionSelected                                                       int
+	sessionTable                                                          ui.ListState
+	sessionSort                                                           ui.SortOrder
+	sessionSplitHeight                                                    float32
+	sessionDetail                                                         SessionDetail
+	sessionBackfill                                                       SessionBackfill
 	overviewSort                                                          ui.SortOrder
 	overviewTable                                                         ui.ListState
 	overviewFilter                                                        string
+	overviewScroll, settingsScroll                                        ui.ScrollState
+	logDetailScroll                                                       ui.ScrollState
+	logDetailShown                                                        int
+	sessionDetailScroll                                                   ui.ScrollState
+	sessionDetailShown                                                    string
+	overviewShowAll                                                       bool
 	lastNotice                                                            string
 	listViews                                                             listViewState
 	modelFilter, modelCategory                                            string
@@ -84,6 +101,7 @@ type App struct {
 	updateCheck                                                           GatewayUpdateCheck
 	updateChecked                                                         bool
 	updateStatus                                                          GatewayUpdateStatus
+	updateLogOpen                                                         bool
 	promptErr                                                             string
 	configs                                                               map[string]ClientConfig
 	configSelection                                                       map[string]map[string]bool
@@ -204,6 +222,8 @@ func (a *App) navigate(page string) {
 	a.loaded = false
 	a.table = ui.ListState{}
 	a.logSelected = -1
+	// 换页从顶部开始：各页的滚动位置不跨页保留。
+	a.overviewScroll.Y, a.settingsScroll.Y = 0, 0
 	a.updateCheck = GatewayUpdateCheck{}
 	a.updateChecked = false
 	a.updateStatus = GatewayUpdateStatus{}
@@ -283,6 +303,9 @@ func (a *App) reload() {
 			// 网关版本独立容错：旧版网关没有 /update/status 时概览不显示版本行。
 			var gwStatus GatewayUpdateStatus
 			gwStatusErr := c.JSON(ctx, "GET", "/update/status", nil, &gwStatus)
+			// 套餐额度独立容错：没有套餐来源、或旧版网关没有 /quotas 时额度卡不出现。
+			var quotas PlanQuotas
+			quotasErr := c.JSON(ctx, "GET", "/quotas", nil, &quotas)
 			// 迁移引导：网关刚起步（provider 很少）时看看 cc-switch 能不能
 			// 带来存量配置——先问网关主机，再退回本机检测（远程网关场景）。
 			hint := CCSwitchHint{}
@@ -314,6 +337,11 @@ func (a *App) reload() {
 				} else {
 					a.updateStatus = GatewayUpdateStatus{}
 				}
+				if quotasErr == nil {
+					a.planQuotas = quotas
+				} else {
+					a.planQuotas = PlanQuotas{}
+				}
 				a.dashboard = d
 				a.ccHint = hint
 				a.loaded = true
@@ -328,8 +356,20 @@ func (a *App) reload() {
 			if err := c.JSON(ctx, "GET", "/models", nil, &m); err != nil {
 				return nil, err
 			}
+			// 方案列表独立容错：旧版网关没有 /profiles 时模型页照常，只是没有方案入口。
+			var p RoutingProfiles
+			profilesErr := c.JSON(ctx, "GET", "/profiles", nil, &p)
 			err := c.JSON(ctx, "GET", "/routes", nil, &r)
-			return func() { a.models = m.Models; a.routes = r.Routes; a.loaded = true }, err
+			return func() {
+				a.models = m.Models
+				a.routes = r.Routes
+				if profilesErr == nil {
+					a.routingProfiles, a.activeProfile = p.Profiles, p.Active
+				} else {
+					a.routingProfiles, a.activeProfile = nil, ""
+				}
+				a.loaded = true
+			}, err
 		case "channels":
 			var d struct {
 				Channels []AccountChannel `json:"channels"`
@@ -348,6 +388,19 @@ func (a *App) reload() {
 			}
 			err := c.JSON(ctx, "GET", "/logs?limit="+url.QueryEscape(limit), nil, &d)
 			return func() { a.logs = d.Logs; a.logSelected = -1; a.loaded = true }, err
+		case "sessions":
+			var d Sessions
+			err := c.JSON(ctx, "GET", "/sessions?limit=100", nil, &d)
+			if err == nil {
+				loadAllSessions(ctx, c, &d)
+			}
+			return func() {
+				a.sessions = d
+				a.sessionSelected = -1
+				a.sessionTable = ui.ListState{}
+				a.sessionDetail = SessionDetail{}
+				a.loaded = true
+			}, err
 		case "skills":
 			if source == skillSourceMarket {
 				// 分类列表尽力而为：拉取失败只影响筛选下拉，不影响浏览。
@@ -611,14 +664,25 @@ func (a *App) resetHost() {
 	a.listViews = listViewState{}
 	a.loaded = false
 	a.dashboard = Dashboard{}
+	a.overviewShowAll = false
 	a.usage = Usage{}
 	a.models = nil
 	a.routes = nil
+	a.routingProfiles = nil
+	a.activeProfile, a.profileDraft = "", ""
+	a.planQuotas = PlanQuotas{}
 	a.providers = nil
 	a.channels = nil
 	a.channelSetup = ""
 	a.channelList = ui.ListState{}
 	a.logs = nil
+	a.sessions = Sessions{}
+	a.sessionFilter = ""
+	a.sessionSelected = -1
+	a.sessionTable = ui.ListState{}
+	a.sessionSplitHeight = 0
+	a.sessionDetail = SessionDetail{}
+	a.sessionBackfill = SessionBackfill{}
 	a.memories = nil
 	a.skills = Skills{}
 	a.skillDirty = false
@@ -666,6 +730,7 @@ func (a *App) resetHost() {
 	a.updateCheck = GatewayUpdateCheck{}
 	a.updateChecked = false
 	a.updateStatus = GatewayUpdateStatus{}
+	a.updateLogOpen = false
 	a.browserOpen = false
 	a.browserPath, a.browserParent = "", ""
 	a.browserDirs = nil

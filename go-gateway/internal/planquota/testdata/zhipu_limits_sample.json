@@ -1,0 +1,29 @@
+{
+  "success": true,
+  "data": {
+    "level": "pro",
+    "limits": [
+      {
+        "type": "TOKENS_LIMIT",
+        "unit": 3,
+        "number": 5,
+        "percentage": 12,
+        "nextResetTime": 1758800000000
+      },
+      {
+        "type": "TOKENS_LIMIT",
+        "unit": 6,
+        "number": 1,
+        "percentage": 40,
+        "nextResetTime": 1758972800000
+      },
+      {
+        "type": "TIME_LIMIT",
+        "unit": 5,
+        "number": 1,
+        "percentage": 3,
+        "nextResetTime": 1759276800000
+      }
+    ]
+  }
+}

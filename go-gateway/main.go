@@ -35,6 +35,7 @@ import (
 	"github.com/nightgopher/easygateway/internal/privacy"
 	"github.com/nightgopher/easygateway/internal/provider"
 	"github.com/nightgopher/easygateway/internal/providerpresets"
+	"github.com/nightgopher/easygateway/internal/quotaservice"
 	"github.com/nightgopher/easygateway/internal/safego"
 	"github.com/nightgopher/easygateway/internal/selfupdate"
 	"github.com/nightgopher/easygateway/internal/skills"
@@ -167,6 +168,10 @@ func main() {
 	})
 	easycodeCatalog := newEasyCodeCatalog(easycodeChannel, router, nativeProviders, reloader, cfg.DeepVWorkDir, logger)
 	reloader.SetCORSPolicy(corsPolicy)
+	// .env 与 providers.yaml 同目录、一起热加载：密钥新增或轮换后不必重启进程。
+	reloader.SetEnvFile(filepath.Join(filepath.Dir(configPath), ".env"))
+	// models.dev 目录必须在 providers.yaml 首次加载之前就绪，模型元数据才补得全。
+	catalogService := setupModelCatalog(cfg, reloader, logger)
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		setupDefaultProviders(router, cfg, logger)
 		router.IncludeMissingConfiguration(nativeProviders)
@@ -180,7 +185,16 @@ func main() {
 	safego.Go(logger, "easycode catalog", func() { easycodeCatalog.run(shutdownSignals) })
 	// 上游模型自动发现：为开启 model_discovery 的 openai provider 后台同步清单。
 	modelDiscovery := startModelDiscovery(shutdownSignals, router, nativeProviders, reloader, configPath, logger)
+	// 目录过期后在后台刷新；首轮延迟足够长，部署预检的进程等不到，不会触网。
+	safego.Go(logger, "model catalog", func() { catalogService.Run(shutdownSignals, modelCatalogInitialDelay) })
 	startModelDoctor(shutdownSignals, router, time.Duration(cfg.ModelHealthIntervalSeconds)*time.Second, cfg.ModelHealthProbeAnonymous, logger)
+
+	// 套餐额度窗口：定期读取 GLM Coding Plan 的额度，供管理面展示。首轮延迟足够
+	// 长，部署预检的进程等不到这一轮，不会触达真实上游。
+	quotaService := quotaservice.New(planQuotaSources(reloader),
+		quotaservice.WithInterval(time.Duration(cfg.PlanQuotaIntervalSeconds)*time.Second),
+		quotaservice.WithLogger(logger))
+	safego.Go(logger, "plan quota", func() { quotaService.Run(shutdownSignals, planQuotaInitialDelay) })
 
 	// 创建 Gin 引擎
 	gin.SetMode(gin.ReleaseMode)
@@ -263,12 +277,23 @@ func main() {
 	passthroughHandler := handlers.NewPassthroughHandler(router, logger)
 	healthHandler := handlers.NewHealthHandler(router, logger)
 	adminHandler := handlers.NewAdminHandler(router, collector, logger, sqliteStore)
+	// 路由优先级的改动写回 providers.yaml，热加载与重启后都保持。
+	adminHandler.SetConfigReloader(reloader)
+	profileHandler := handlers.NewProfileHandler(reloader)
+	quotaHandler := handlers.NewQuotaHandler(quotaService)
+	catalogHandler := handlers.NewCatalogHandler(catalogService, reloader)
 	updateAdminHandler := handlers.NewUpdateAdminHandler(version)
 	configAdminHandler := handlers.NewConfigAdminHandler(reloader)
 	piConfigHandler := handlers.NewPiConfigHandler(defaultGatewayHome(), defaultPiHome(), logger, router)
 	clientConfigHandler := handlers.NewClientConfigHandler(defaultGatewayHome(), defaultZCodeHome(), defaultDshHome(), router, logger)
 	ccswitchHandler := handlers.NewCCSwitchHandler(defaultCCSwitchHome(), cfg.Port, router, logger)
 	archiveHandler := handlers.NewArchiveHandler(archiveStore, logger)
+	// 会话视图：索引随归档落库维护；没有持久化时端点返回 enabled=false。
+	var sessionStore handlers.SessionStore
+	if sqliteStore != nil {
+		sessionStore = sqliteStore
+	}
+	sessionHandler := handlers.NewSessionHandler(sessionStore)
 	memoryAdminHandler := handlers.NewMemoryAdminHandler(memoryStore, logger)
 	memoryHandler := handlers.NewMemoryHandler(memoryStore, logger)
 	skillsHandler := handlers.NewSkillsHandler(skillsRepoPath(), logger)
@@ -362,6 +387,17 @@ func main() {
 		admin.PUT("/models/:model", adminHandler.HandleUpdateModel)
 		admin.GET("/routes", adminHandler.HandleRoutes)
 		admin.PUT("/routes/:model", adminHandler.HandleUpdateRoute)
+		// 命名方案：链顺序的命名快照，切换方案即改写 chains 并热加载。
+		admin.GET("/profiles", profileHandler.HandleList)
+		admin.PUT("/profiles/:name", profileHandler.HandleSave)
+		admin.POST("/profiles/:name/apply", profileHandler.HandleApply)
+		admin.DELETE("/profiles/:name", profileHandler.HandleDelete)
+		// 套餐额度窗口（GLM Coding Plan 等）：只读展示，可手动刷新。
+		admin.GET("/quotas", quotaHandler.HandleList)
+		admin.POST("/quotas/refresh", quotaHandler.HandleRefresh)
+		// 模型目录（models.dev）：只读展示绑定情况，可手动刷新并重新加载配置。
+		admin.GET("/models/catalog", catalogHandler.HandleInfo)
+		admin.POST("/models/catalog/refresh", catalogHandler.HandleRefresh)
 		admin.GET("/logs", adminHandler.HandleLogs)
 		admin.GET("/health", adminHandler.HandleHealth)
 		admin.POST("/providers/chatgpt/models/refresh", func(c *gin.Context) {
@@ -421,6 +457,10 @@ func main() {
 		admin.PATCH("/gateway-keys/:id", gatewayKeyHandler.HandleSetEnabled)
 		admin.DELETE("/gateway-keys/:id", gatewayKeyHandler.HandleRemove)
 		admin.GET("/archives", archiveHandler.HandleList)
+		// 会话视图（按会话聚合的请求元数据），以及把历史归档补进索引的分批回填。
+		admin.GET("/sessions", sessionHandler.HandleList)
+		admin.GET("/sessions/:key", sessionHandler.HandleDetail)
+		admin.POST("/sessions/backfill", sessionHandler.HandleBackfill)
 		admin.GET("/archives/export", archiveHandler.HandleExport)
 		admin.DELETE("/archives", archiveHandler.HandleDeleteBefore)
 		admin.DELETE("/archives/:id", archiveHandler.HandleDeleteOne)
@@ -1002,7 +1042,7 @@ func providerAddCommand(args []string) error {
 	fmt.Fprintf(os.Stdout, "Provider %s added: %s\n", preset.Name, path)
 	fmt.Fprintf(os.Stdout, "API key saved to %s (%s)\n", envPath, preset.APIKeyEnv)
 	fmt.Fprintf(os.Stdout, "Models: %s\n", strings.Join(models, ", "))
-	fmt.Fprintf(os.Stdout, "Apply without restart: kill -HUP <gateway pid> or POST /admin/config/reload\n")
+	fmt.Fprintf(os.Stdout, "Apply without restart: the running gateway hot-reloads providers.yaml and .env within a few seconds\n")
 	return nil
 }
 

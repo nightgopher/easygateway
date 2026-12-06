@@ -234,6 +234,11 @@ Admin API 和管理端至少支持：
 | 技能同步 | ✅ 已实现 | custom-skills 清单管理与符号链接落盘 |
 | 技能市场 | ✅ 已实现 | 远端商城浏览、搜索、安装与卸载；安装目录与 EasyAgent 共用 |
 | 客户端模型同步 | ✅ 已实现 | Pi、ZCode、deepseek-harness 配置写入；Claude Code / Codex CLI 接管与一键还原（键级/字节级快照） |
+| 配置热加载与迁移 | ✅ 已实现 | `.env` 的 API key 随 providers.yaml 一起热加载；`gateway config check / export / import` 离线预检与加密配置包迁移 |
+| 路由方案切换 | ✅ 已实现 | providers.yaml `profiles` 保存链顺序快照，`POST /admin/profiles/<名称>/apply` 一键切换并写回 `chains` |
+| 模型元数据补全 | ✅ 已实现 | models.dev 目录只补全留空的能力、模态、 token 上限与单价，写了的永远优先；`catalog` 字段显式绑定 |
+| 套餐额度窗口 | ✅ 已实现 | GLM Coding Plan 额度读取与 `GET /admin/quotas`，桌面端概览卡片 |
+| 会话视图 | ✅ 已实现 | 按会话请求头聚合的元数据索引、游标回填与 `GET /admin/sessions`，桌面端会话页 |
 | 多源统一检索 | ⏸ 消费方已归档 | 原由 hwj-wiki openwiki 连接器提供只读检索（hwj-wiki 2026-09 归档），随个人知识库演进调整 |
 
 ## 8. 验收标准

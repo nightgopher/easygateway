@@ -9,6 +9,7 @@ import (
 type listViewState struct {
 	models     rowFilter[Model]
 	logs       rowFilter[Log]
+	sessions   rowFilter[Session]
 	skills     rowFilter[Skill]
 	modelList  ui.ListState
 	skillList  ui.ListState
@@ -126,4 +127,8 @@ func skillSearchText(s Skill) string {
 
 func logSearchText(l Log) string {
 	return l.Model + " " + l.Provider + " " + l.RequestID + " " + l.Error
+}
+
+func sessionSearchText(s Session) string {
+	return s.Key + " " + strings.Join(s.Models, " ") + " " + strings.Join(s.Providers, " ")
 }

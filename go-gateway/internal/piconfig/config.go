@@ -132,6 +132,10 @@ func gatewayProvider(endpoint, tokenCommand string) map[string]any {
 			"supportsDeveloperRole":    false,
 			"supportsReasoningEffort":  false,
 			"supportsUsageInStreaming": false,
+			// 让 Pi 在每个请求上带 x-session-affinity: <会话ID>，网关据此把多轮
+			// 对话归到同一个会话（会话视图）。字段与请求头名取自 pi-coding-agent
+			// 自身的 provider 兼容配置定义。
+			"sendSessionAffinityHeaders": true,
 		},
 		"models": DesiredModels(),
 	}

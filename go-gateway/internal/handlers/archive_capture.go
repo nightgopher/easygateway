@@ -198,7 +198,7 @@ func submitArchive(
 	ar.Protocol = protocol
 	ar.Source = sanitizeArchiveHeader(c.GetHeader("X-AI-Source"))
 	ar.ConversationID = sanitizeArchiveHeader(c.GetHeader("X-Conversation-ID"))
-	ar.SessionID = sanitizeArchiveHeader(c.GetHeader("X-Session-ID"))
+	ar.SessionID = sessionIDFromRequest(c)
 	ar.Model = c.GetString(requestmeta.ModelKey)
 	ar.Provider = c.GetString(requestmeta.ProviderKey)
 	ar.IsStream = c.GetBool(requestmeta.RequestIsStreamKey)
@@ -249,6 +249,17 @@ func submitRoutingErrorArchive(
 		routingErrorStatus(err),
 		reason,
 	)
+}
+
+// sessionIDFromRequest 读取客户端带来的会话标识。X-Session-ID 是网关自己的约定；
+// x-session-affinity 是 Pi 在 provider 块打开 compat.sendSessionAffinityHeaders 后
+// 发送的请求头（见 pi-coding-agent 的 openai-completions 实现），认它才能把 Pi 的
+// 多轮对话归到同一个会话里。
+func sessionIDFromRequest(c *gin.Context) string {
+	if value := sanitizeArchiveHeader(c.GetHeader("X-Session-ID")); value != "" {
+		return value
+	}
+	return sanitizeArchiveHeader(c.GetHeader("x-session-affinity"))
 }
 
 // sanitizeArchiveHeader bounds caller-provided correlation metadata before it

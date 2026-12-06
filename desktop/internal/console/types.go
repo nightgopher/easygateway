@@ -1,5 +1,7 @@
 package console
 
+import "time"
+
 type Summary struct {
 	TodayRequests int      `json:"today_requests"`
 	TodayTokens   int64    `json:"today_tokens"`
@@ -359,4 +361,107 @@ type Usage struct {
 	Rows           []UsageRow `json:"rows"`
 	TotalCostUSD   float64    `json:"total_cost_usd"`
 	UnpricedModels []string   `json:"unpriced_models,omitempty"`
+}
+
+// RoutingProfile 是一组路由顺序的具名快照（/admin/profiles）。Active 表示当前
+// 生效的链与这份快照一致；切换方案会把快照写回 providers.yaml 并热加载。
+type RoutingProfile struct {
+	Name   string              `json:"name"`
+	Chains map[string][]string `json:"chains"`
+	Active bool                `json:"active"`
+}
+
+// RoutingProfiles 是 GET /admin/profiles 的响应体；Active 是生效中的方案名。
+type RoutingProfiles struct {
+	Profiles []RoutingProfile `json:"profiles"`
+	Active   string           `json:"active"`
+}
+
+// PlanQuotaWindow 是一个套餐额度窗口。Percentage 为 nil 表示上游没有给出占比：
+// 未知就是未知，不按 0% 处理。
+type PlanQuotaWindow struct {
+	Name       string     `json:"name"`
+	Label      string     `json:"label"`
+	Percentage *float64   `json:"percentage"`
+	Total      *float64   `json:"total,omitempty"`
+	ResetsAt   *time.Time `json:"resets_at,omitempty"`
+}
+
+// PlanQuotaEntry 是一个 provider 最近一次的额度读取结果。FetchedAt 为零值表示
+// 网关还没读取过（刚启动）；Error 非空表示这次读取失败。
+type PlanQuotaEntry struct {
+	Provider  string            `json:"provider"`
+	Plan      string            `json:"plan"`
+	Windows   []PlanQuotaWindow `json:"windows"`
+	FetchedAt time.Time         `json:"fetched_at"`
+	Error     string            `json:"error"`
+}
+
+type PlanQuotaStatus struct {
+	IntervalSeconds int        `json:"interval_seconds"`
+	LastRefreshAt   *time.Time `json:"last_refresh_at"`
+	NextRefreshAt   *time.Time `json:"next_refresh_at"`
+}
+
+// PlanQuotas 是 GET /admin/quotas 的响应体。
+type PlanQuotas struct {
+	Quotas []PlanQuotaEntry `json:"quotas"`
+	Status PlanQuotaStatus  `json:"status"`
+}
+
+// Session 是一个客户端会话的聚合视图；Key 形如 session:<id> 或 conversation:<id>。
+type Session struct {
+	Key           string    `json:"key"`
+	Kind          string    `json:"kind"`
+	Source        string    `json:"source"`
+	FirstSeen     time.Time `json:"first_seen"`
+	LastSeen      time.Time `json:"last_seen"`
+	Requests      int       `json:"requests"`
+	InputTokens   int64     `json:"input_tokens"`
+	OutputTokens  int64     `json:"output_tokens"`
+	ErrorRequests int       `json:"error_requests"`
+	Models        []string  `json:"models"`
+	Providers     []string  `json:"providers"`
+	LastStatus    string    `json:"last_status"`
+}
+
+// SessionRequest 是会话里一次请求的元数据，不含请求与响应正文。
+type SessionRequest struct {
+	Timestamp    time.Time `json:"timestamp"`
+	Model        string    `json:"model"`
+	Provider     string    `json:"provider"`
+	IsStream     bool      `json:"is_stream"`
+	Status       string    `json:"status"`
+	StatusCode   int       `json:"status_code"`
+	InputTokens  int64     `json:"input_tokens"`
+	OutputTokens int64     `json:"output_tokens"`
+}
+
+// Sessions 是 GET /admin/sessions 的响应体；Enabled 为 false 表示网关没有开启
+// 持久化，会话索引不可用。
+type Sessions struct {
+	Enabled        bool      `json:"enabled"`
+	Sessions       []Session `json:"sessions"`
+	Total          int       `json:"total"`
+	SessionHeaders []string  `json:"session_headers"`
+}
+
+// SessionDetail 是 GET /admin/sessions/:key 的响应体。
+// SessionDetail 是 GET /admin/sessions/:key 的响应体。Error 只在界面里用：读取
+// 失败时记下原因，面板据此提示，而不是每一帧重试。
+type SessionDetail struct {
+	Key      string           `json:"key"`
+	Requests []SessionRequest `json:"requests"`
+	Total    int              `json:"total"`
+	Error    string           `json:"-"`
+}
+
+// SessionBackfill 既是一批回填的响应体，也是会话页累计的回填进度；At 只在
+// 界面里记录本次回填的时间。
+type SessionBackfill struct {
+	Scanned int       `json:"scanned"`
+	Indexed int       `json:"indexed"`
+	NextID  int64     `json:"next_id"`
+	Done    bool      `json:"done"`
+	At      time.Time `json:"-"`
 }

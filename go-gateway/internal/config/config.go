@@ -43,7 +43,17 @@ type Config struct {
 	ModelHealthTTLSeconds       int
 	ModelHealthIntervalSeconds  int
 	ModelHealthProbeAnonymous   bool
-	StatsRetentionDays          int // daily_stats 保留天数（独立于 request_logs）
+	// PlanQuotaIntervalSeconds 是套餐额度窗口的刷新间隔（秒）；小于等于 0 表示不在
+	// 后台轮询，只响应管理端的手动刷新。
+	PlanQuotaIntervalSeconds int
+	// ModelCatalogURL 是 models.dev 模型元数据目录的地址，目录只用来补全 providers.yaml
+	// 里留空的能力、模态、token 上限与单价。显式设为空表示不联网，只用磁盘缓存或
+	// 编译期内嵌的快照。
+	ModelCatalogURL string
+	// ModelCatalogProxy 是刷新目录时的出口声明（"" / direct / 绝对 URL），语义同
+	// providers.yaml 里 provider 的 proxy 字段。
+	ModelCatalogProxy  string
+	StatsRetentionDays int // daily_stats 保留天数（独立于 request_logs）
 	// MaxRequestBodyMB caps the three protocol entry points. 0 falls back to
 	// handlers.DefaultMaxRequestBodyBytes so an unset .env keeps the default.
 	MaxRequestBodyMB int
@@ -88,6 +98,9 @@ func Load() (*Config, error) {
 		StatsRetentionDays:          getEnvInt("STATS_RETENTION_DAYS", 365),
 		ModelHealthIntervalSeconds:  getEnvInt("MODEL_HEALTH_INTERVAL_SECONDS", 0),
 		ModelHealthProbeAnonymous:   getEnvBool("MODEL_HEALTH_PROBE_ANONYMOUS", false),
+		PlanQuotaIntervalSeconds:    getEnvInt("PLAN_QUOTA_INTERVAL_SECONDS", 600),
+		ModelCatalogURL:             getEnvAllowEmpty("MODEL_CATALOG_URL", "https://models.dev/api.json"),
+		ModelCatalogProxy:           getEnv("MODEL_CATALOG_PROXY", ""),
 		MaxRequestBodyMB:            getEnvInt("MAX_REQUEST_BODY_MB", 0),
 		TrustedProxies:              getEnvList("TRUSTED_PROXIES"),
 		Archive:                     loadArchiveConfig(),
@@ -115,6 +128,14 @@ func getEnvAny(keys ...string) string {
 
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
+}
+
+// getEnvAllowEmpty 与 getEnv 的区别是显式的空值也算设置：用于「留空即关闭」的开关。
+func getEnvAllowEmpty(key, defaultValue string) string {
+	if value, ok := os.LookupEnv(key); ok {
 		return value
 	}
 	return defaultValue

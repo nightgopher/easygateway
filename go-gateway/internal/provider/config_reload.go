@@ -1,10 +1,13 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/nightgopher/easygateway/internal/corspolicy"
 )
 
@@ -27,6 +30,11 @@ type ConfigReloader struct {
 	status     ConfigReloadStatus
 	configured map[string]bool
 	corsPolicy *corspolicy.Policy
+	// envFile 是与 providers.yaml 同目录的 .env。每次重载前重读它，密钥的新增与
+	// 轮换才能随热加载生效；为空表示不读 .env（只认进程环境）。
+	envFile string
+	// applied 是最近一次成功应用的配置，供管理面判断当前激活的方案。
+	applied *ProvidersConfig
 }
 
 func NewConfigReloader(router *Router, path string, external []string, extend func(*Router) error) *ConfigReloader {
@@ -49,6 +57,9 @@ func (r *ConfigReloader) Synchronize(fn func()) {
 }
 
 func (r *ConfigReloader) Check() (ConfigReport, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refreshEnvOverlay()
 	cfg, err := LoadProvidersConfig(r.path)
 	if err != nil {
 		return ConfigReport{}, err
@@ -63,9 +74,39 @@ func (r *ConfigReloader) SetCORSPolicy(policy *corspolicy.Policy) {
 	r.mu.Unlock()
 }
 
+// SetEnvFile 声明随 providers.yaml 一起热加载的 .env 路径。
+func (r *ConfigReloader) SetEnvFile(path string) {
+	r.mu.Lock()
+	r.envFile = path
+	r.mu.Unlock()
+}
+
+// APIKeyForProvider 返回 provider 当前的 API key：与构造 provider 实例时取自同一个
+// 地方（进程环境优先，其次热加载后的 .env）。
+func (r *ConfigReloader) APIKeyForProvider(p ProviderConfig) string {
+	return providerAPIKeyFromEnv(p.APIKeyEnv)
+}
+
+// refreshEnvOverlay 在每次重载前重读 .env。文件不存在是确定的「没有 .env」，清空
+// 覆盖层；其他读取失败（权限、IO）含义未知，保留上一次的内容而不是当成空——否则
+// 一次瞬时读失败会让所有靠 .env 取 key 的 provider 同时失去凭据。
+func (r *ConfigReloader) refreshEnvOverlay() {
+	if r.envFile == "" {
+		return
+	}
+	values, err := godotenv.Read(r.envFile)
+	switch {
+	case err == nil:
+		SetEnvOverlay(values)
+	case errors.Is(err, os.ErrNotExist):
+		SetEnvOverlay(nil)
+	}
+}
+
 func (r *ConfigReloader) Reload() (ConfigReloadStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.refreshEnvOverlay()
 	cfg, err := LoadProvidersConfig(r.path)
 	if err != nil {
 		return r.reloadFailure(err)
@@ -135,6 +176,7 @@ func (r *ConfigReloader) apply(candidate *preparedConfig) {
 		_ = r.corsPolicy.Apply(candidate.config.CORS) // Already validated by prepare.
 	}
 	r.configured = candidate.configured
+	r.applied = candidate.config
 	r.status.Generation++
 	r.status.LastAppliedAt = time.Now().UTC()
 	r.status.LastError = ""
