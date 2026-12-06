@@ -220,7 +220,17 @@ llm-gateway migrate cc-switch --home /path/to/.cc-switch    # 指定 cc-switch �
 | `/admin/gateway-keys/:id/rotate` | POST | 轮换 gateway key 的 token |
 | `/admin/providers/:name/health-check` | POST | 执行一次 Provider 健康探测 |
 | `/admin/routes` | GET | 查看模型的故障转移顺序 |
-| `/admin/routes/:model` | PUT | 用 `{"providers":[...]}` 调整同一链路的优先级 |
+| `/admin/routes/:model` | PUT | 用 `{"providers":[...]}` 调整同一链路的优先级（写回 `providers.yaml` 的 `chains` 并热加载，重启后保持） |
+| `/admin/profiles` | GET | 命名方案（路由顺序快照）清单与当前生效的方案名 |
+| `/admin/profiles/:name` | PUT / DELETE | 保存 `{"chains":{"<链名>":["<provider>",...]}}` / 删除方案；两者都不改变当前路由 |
+| `/admin/profiles/:name/apply` | POST | 切换到方案：把方案里的链写回 `chains` 并热加载 |
+| `/admin/quotas` | GET | 套餐额度窗口（GLM Coding Plan 等）最近一次读取结果与刷新节奏 |
+| `/admin/quotas/refresh` | POST | 立即向上游读取一次额度 |
+| `/admin/models/catalog` | GET | 模型目录（models.dev）的来源与各 provider 的绑定情况 |
+| `/admin/models/catalog/refresh` | POST | 拉取最新目录并重新加载配置 |
+| `/admin/sessions` | GET | 按客户端会话聚合的请求视图（`limit` / `offset` / `days`） |
+| `/admin/sessions/:key` | GET | 一个会话里按时间顺序的请求元数据（不含正文） |
+| `/admin/sessions/backfill` | POST | 把历史归档补进会话索引：`{"after_id":0,"limit":500}`，按游标分批 |
 | `/admin/models/:model` | PUT | 调整模型 `capabilities` 和 `input_modalities` |
 | `/admin/models/doctor` | POST | 批量检查模型状态；`{"probe_anonymous":true}` 显式探活匿名聊天模型 |
 | `/admin/config/status` | GET | 配置代次、最近生效时间与重载失败原因 |
@@ -323,10 +333,27 @@ gateway key 是发给具体客户端（手机、他人设备、试验脚本）�
 `GET /admin/usage`（区间参数与 stats/history 相同，默认 30 天）把区间内的 token 用量按单价折算为美元成本，回答「这段时间每个模型/渠道花了多少钱」：
 
 - 返回 `rows`（「模型 × 渠道」维度，按成本降序）、`providers`（渠道维度汇总）、`total_cost_usd` 与 `unpriced_models`；
-- 单价在 `providers.yaml` 模型条目的 `pricing` 字段声明（`input_per_m` / `output_per_m` / `cache_read_per_m` / `cache_write_per_m`，USD / 百万 token），改价只改配置；`/v1/models` 与 `/admin/models` 会一并返回 `pricing`；
+- 单价在 `providers.yaml` 模型条目的 `pricing` 字段声明（`input_per_m` / `output_per_m` / `cache_read_per_m` / `cache_write_per_m`，USD / 百万 token），改价只改配置；留空时按量计费模型可由 models.dev 目录补全（见「用 models.dev 补全留空的字段」）；`/v1/models` 与 `/admin/models` 会一并返回 `pricing`；
 - 计费口径：输入按 `input_per_m`、输出按 `output_per_m`、缓存读/写单独计价；上游把缓存读计入 input_tokens 时（OpenAI 风格），计费输入会扣掉缓存读避免双计，是「不高于标价」的保守估计；
 - 查找顺序先按请求模型名、再按渠道实例名：链别名（如 `coding`）借用其成员模型（即渠道实例）的单价折算；
 - 没有配置单价、或升级前没有 input/output 拆分的历史行，不计成本并列入 `unpriced_models`——`cost_usd: 0` 只表示「未知」，不表示免费。
+
+### 套餐额度窗口
+
+GLM Coding Plan 这类订阅按 5 小时 / 每周 / 每月的窗口计额度。网关对上游地址在
+`/api/coding/` 下的 `openai` / `anthropic` provider（智谱与 Z.ai）读取额度窗口：
+
+- `GET /admin/quotas` 返回每个来源最近一次的结果（套餐档位、各窗口的已用占比与重置
+  时间）和刷新节奏；`POST /admin/quotas/refresh` 立即重读一次；
+- `PLAN_QUOTA_INTERVAL_SECONDS` 是后台刷新间隔（默认 600 秒，`0` 关闭后台刷新）。启动
+  20 秒后才进行首轮读取，在此之前接口返回占位条目（`fetched_at` 为零值），表示「尚未
+  读取」而不是「没有配置套餐」；
+- 请求带的是该 provider 自己的 key，出口沿用 provider 的 `proxy` 声明；额度是时刻变化的
+  观测值，只缓存在内存里，不落库；
+- 上游没给占比的窗口如实返回 `percentage: null`，不按 0% 处理；单个来源失败只影响它
+  自己的条目，错误文本不含 key。
+
+桌面端概览页的「套餐额度」卡片展示各窗口的用量条与重置时间，配置了套餐来源才出现。
 
 ### 对话归档与增量导出
 
@@ -364,6 +391,23 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
 每行 JSON 包含 `schema_version`、`request_id`、`timestamp`、`protocol`、`source`、`conversation_id`、`session_id`、`model`、`provider`、`is_stream`、`status`、`status_code`、`input_tokens`、`output_tokens`、`request_bytes`、`response_bytes`、`truncated`、`request_body`、`response_body`、`error_reason` 等字段。`schema_version` 当前为 `2`。客户端可以通过 `X-AI-Source`、`X-Conversation-ID`、`X-Session-ID` 写入可关联的来源与会话标识；密钥类内容仍会被脱敏。
 
 Provider 熔断默认在连续 3 次可重试上游失败后打开，30 秒后允许一次半开探测；429 则立即冷却，优先使用有效的 `Retry-After`（秒数或 HTTP 日期），否则从 30 秒指数退避到最多 300 秒（`RATE_LIMIT_INITIAL_SECONDS` / `RATE_LIMIT_MAX_SECONDS`）。冷却期间自动跳过该 Provider，恢复时只允许一个半开请求；可通过 `CIRCUIT_FAILURE_THRESHOLD`、`CIRCUIT_RECOVERY_SECONDS` 和 `CIRCUIT_SUCCESS_THRESHOLD` 调整。管理接口只返回脱敏的运行状态，API key 始终来自环境变量。
+
+### 会话视图
+
+归档落库时顺手维护一份只有元数据的会话索引：请求带 `X-Session-ID`、`X-Conversation-ID`
+或 `x-session-affinity` 请求头时，按会话聚合计数、Token、涉及的模型与 Provider。Pi 经
+`setup pi` 同步的 provider 配置默认带 `x-session-affinity`；其他客户端带上这几个请求头
+之一即可。查询不碰归档正文，也不在 `conversation_archives` 大表上建索引。
+
+- `GET /admin/sessions?limit=50&offset=0&days=30`：按最近活动倒序列出会话；
+- `GET /admin/sessions/<key>`：一个会话里按时间顺序的请求元数据（时间、模型、Provider、
+  状态、状态码、Token），不含请求与响应正文；
+- `POST /admin/sessions/backfill`：把升级前归档的历史请求补进索引。`{"after_id":0,"limit":500}`
+  按游标分批（单批上限 2000），用返回的 `next_id` 继续，直到 `done` 为 true；重复回填
+  不会重复累计。不会自动执行——归档表很大时全量扫描耗时，由使用者在桌面端点「回填历史」。
+
+没有开启归档持久化时，列表返回 `enabled:false`，其余两个端点返回 503。索引随归档清理
+一起清理。桌面端「会话」页提供列表、请求明细与回填入口。
 
 ### 等待限制与测速
 
@@ -457,6 +501,23 @@ models:
     capabilities: [text, vision, tool_calling, streaming, reasoning]
     input_modalities: [text, image]
 ```
+
+#### 用 models.dev 补全留空的字段
+
+没有声明的字段可以交给 [models.dev](https://models.dev) 开放目录补全。网关启动时装载目录
+（磁盘缓存 `models-dev.json` 与编译期内嵌的快照里取较新的），加载 `providers.yaml` 时只给
+**留空**的字段补值：`capabilities`、`input_modalities`、`max_input_tokens` /
+`max_output_tokens`，以及按量计费模型的 `pricing`。YAML 里写了的永远优先；补全只发生在
+内存里，不写回文件。套餐类模型在目录里单价为 0，不会被当成免费——`pricing` 仍要自己
+声明，或者保持留空（用量统计里记为「未配单价」）。
+
+provider 与目录条目的对应关系：`openai` / `anthropic` 类型默认按上游地址推断（地址只写了
+主机名时，仅当该主机下只有唯一候选才认）；其余类型，或地址区分不了的情况（按量与套餐
+共用一个主机），在 provider 条目写 `catalog: <models.dev 里的 provider id>` 显式绑定。
+写错的 id 不阻断加载，但配置检查会给出警告。`GET /admin/models/catalog` 列出每个
+provider 绑到了哪个条目、是推断还是显式、有多少模型能查到；`POST /admin/models/catalog/refresh`
+立即拉取最新目录并重新加载配置。目录过期后每天在后台刷新一次（启动一分钟后才会开始，
+刷新失败继续用旧目录）；`MODEL_CATALOG_URL` 显式留空可关闭联网，只用缓存或内嵌快照。
 
 ### 日志查看
 
@@ -616,13 +677,46 @@ providers:
 `providers.yaml` 内容变化时网关自动重新装载，编辑保存后约 2 秒内生效，无需
 重启、无需发信号。行为约定：
 
-- 新增 / 调整 provider、模型、链与 `proxy` 声明都会应用；`.env` 里的 API key
-  变化仍需重启进程（环境变量不随文件热读）；
+- 新增 / 调整 provider、模型、链与 `proxy` 声明都会应用；
+- 与 `providers.yaml` 同目录的 `.env` 也会一起重读，API key 的新增与轮换同样无需重启
+  （进程环境变量里已有的同名变量优先）；`.env` 内容变化本身也会触发一次重载；
+- 端口、master/admin token 等启动配置仍需重启进程；
 - 配置写坏（YAML 语法错、引用不存在的模型等）时保留上一份可用配置，错误写入
   日志与 `GET /admin/config/status`，文件修好后自动恢复装载；
 - 内容不变的重命名、touch、权限变更不会触发重载；
 - `SIGHUP` 与 `POST /admin/config/reload` 保留为手动触发方式，
   `GET /admin/config/status` 可查看当前 generation 与最近一次错误。
+
+### 方案：路由顺序快照
+
+`providers.yaml` 的 `profiles` 保存若干命名方案，每个方案是一组链顺序的快照：
+
+```yaml
+chains:
+  coding: [glm-5.3, gpt-6.1-sol]
+profiles:
+  日常:
+    coding: [glm-5.3, gpt-6.1-sol]
+  高速:
+    coding: [gpt-6.1-sol, glm-5.3]
+```
+
+客户端只调用链名，所以切换方案等于把方案里的链写回 `chains` 再热加载，客户端配置不用
+动，也不需要再维护第二份配置文件。
+
+- `POST /admin/profiles/<名称>/apply` 立即切换；
+- `PUT /admin/profiles/<名称>` 新建或覆盖，请求体 `{"chains":{"coding":[...]}}`；保存不改变
+  当前路由，成员必须是 YAML 里定义过的链，写错的方案存不进去；
+- `DELETE /admin/profiles/<名称>` 只删快照，当前生效的链不受影响；
+- `GET /admin/profiles` 返回全部方案与当前生效的方案名。生效与否按「文件里的 `chains`
+  与哪个方案一致」判定，不另存状态，所以手改 `chains` 也会如实反映。
+
+这些写回（切换方案、调整路由顺序、保存 CORS 来源）都是对 `providers.yaml` 的文本级
+修改：只重写对应的那几行，注释、空行、对齐与其他键原样保留；链成员的行尾注释跟着
+成员走。写回前会把结果再解析一遍并与校验过的配置比对，对不上就不落盘。
+
+桌面端「模型与路由」页顶部的「方案」卡片提供同一组操作，并能把当前的多档回退顺序
+一键存为新方案。
 
 ---
 
@@ -650,6 +744,9 @@ providers:
 | `ARCHIVE_ENABLED` | 否 | `false` | 对话归档总开关，关闭时零开销 |
 | `ARCHIVE_MAX_BODY_KB` | 否 | 16384 | 单条 body 安全上限（KB），超限标记 `truncated=true` |
 | `ARCHIVE_RETENTION_DAYS` | 否 | 90 | 归档保留天数 |
+| `PLAN_QUOTA_INTERVAL_SECONDS` | 否 | 600 | 套餐额度窗口的后台刷新间隔；`0` 关闭后台刷新，只响应手动刷新 |
+| `MODEL_CATALOG_URL` | 否 | `https://models.dev/api.json` | 模型元数据目录地址；显式留空表示不联网，只用磁盘缓存或内嵌快照 |
+| `MODEL_CATALOG_PROXY` | 否 | 空 | 刷新模型目录时的出口声明：空=沿用环境代理，`direct`=直连，或代理的绝对 URL |
 
 未配置 key 的 provider 会被自动跳过，不影响其他 provider 正常工作。
 
@@ -713,6 +810,9 @@ make test          # 测试
 make fmt           # 格式化代码
 make docker-build  # 构建 Docker 镜像
 make docker-run    # Docker Compose 启动
+
+easygateway config check                        # 离线检查 providers.yaml（见「配置预检与热加载」）
+easygateway config export / config import       # 配置包导出 / 导入（见「配置包导出与导入」）
 ```
 
 ### 新增 Provider
@@ -903,7 +1003,7 @@ OpenCode 免费档仅允许官方 OpenCode 客户端使用，见 [维护者说�
 
 ### 配置预检与热加载
 
-在网关工作目录执行 `easygateway config check`，离线检查 `providers.yaml`，无需 master key、登录账号或访问上游。也可指定 `--file /path/providers.yaml`；它读取同目录 `.env`（已有进程环境变量优先）。检查包含全局唯一模型 ID/别名、Provider 实例、能力与输入模态枚举、协议、URL、渠道名、token/超时范围及 fallback 引用；未知 YAML 字段和多文档 YAML 会被拒绝。
+在网关工作目录执行 `easygateway config check`，离线检查 `providers.yaml`，无需 master key、登录账号或访问上游。也可指定 `--file /path/providers.yaml`；它读取同目录 `.env`（已有进程环境变量优先）。检查包含全局唯一模型 ID/别名、Provider 实例、能力与输入模态枚举、协议、URL、渠道名、token/超时范围及 fallback 引用；`profiles` 里的链按与 `chains` 相同的规则校验，`catalog` 绑定到目录里不存在的 provider 时给出警告（目录同样离线装载，不联网）。未知 YAML 字段和多文档 YAML 会被拒绝。
 
 必需 `api_key_env` 未设置时默认检查失败；`allow_no_key: true` 的匿名 OpenAI Provider 只给警告。部分渠道尚未配置密钥的安装可执行 `easygateway config check --allow-missing-keys`，把缺失密钥全部作为警告。输出包含 Provider / 模型 / chain 数量；OAuth、DeepV 等运行时授权仍需单独验证。
 
@@ -911,7 +1011,29 @@ OpenCode 免费档仅允许官方 OpenCode 客户端使用，见 [维护者说�
 
 重载先校验并独立构建，再原子替换 Provider、模型与路由表；已取得 Provider 的在途请求继续完成。格式错误、无效引用或新建/原先已装载的 Provider 初始化失败时保留旧配置。启动时因未配置凭据而跳过的可选 Provider 可以继续保持跳过，并在报告中给出警告。账号池与已有订阅客户端复用，管理员的禁用状态和模型能力覆盖保留，已删除的模型与路由移出目录。路由手动排序以 YAML 为准重新应用，熔断及历史探测状态重新开始。
 
-这里只重载 `providers.yaml`；端口、master/admin token 及其他 `.env` 启动配置仍需重启。配置中的 DeepV/Copilot 引用是代码注册的集成实例，预检不证明相应集成已启用或有上游权限。
+重载会一并重读同目录的 `.env`，provider 的 API key 新增与轮换随之生效（进程环境变量优先于 `.env`）；端口、master/admin token 及其他启动配置仍需重启。配置中的 DeepV/Copilot 引用是代码注册的集成实例，预检不证明相应集成已启用或有上游权限。
+
+### 配置包导出与导入
+
+把 `providers.yaml` 与 `.env` 打成一个加密包，搬到另一台机器：
+
+```bash
+# 导出：口令从环境变量或标准输入读取，不做成命令行参数（参数会留在 shell 历史里）
+read -s EG_PASS && EASYGATEWAY_CONFIG_PASSPHRASE="$EG_PASS" easygateway config export --out gateway-config.egcfg
+# 导入：先预览，再执行。默认合并 .env——本机已有的值优先，只补缺失的 key
+easygateway config import gateway-config.egcfg --dry-run
+easygateway config import gateway-config.egcfg
+```
+
+- 包是带 `EGCFG` 魔数与版本号的二进制文件，内容用 scrypt 派生密钥的 XChaCha20-Poly1305
+  认证加密；口令错误整包拒绝。
+- `--dir` 指定配置目录；不指定时用能找到的 `providers.yaml` 所在目录，否则是当前目录。
+  导出前会校验 YAML 结构，不导出一份写坏的配置；`.env` 不存在时只打包 `providers.yaml`。
+- 导入先用包里的内容走一遍真实加载器预检，不通过则一个字节都不写；`--allow-missing-keys`
+  把缺失的密钥降级为警告。写入前把原文件备份为 `*.pre-import-<时间>.bak`，写入是原子的。
+- `.env` 的导入模式：`--env merge`（默认，本机值优先、补齐缺失的 key，避免覆盖各机器
+  自己的 master key 与端口）、`replace`（整份替换）、`skip`（不动 `.env`）。
+- 命令输出只打印 provider 与变量名，不打印任何值；`.env` 写入权限为 `0600`。
 
 ### 模型健康目录与 doctor
 

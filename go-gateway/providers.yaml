@@ -158,6 +158,13 @@ providers:
         input_modalities: [text]
         description: "结构化判断：noul / choice / score。免费额度由上游控制；POST /v1/systemone。"
 
+# 路由方案（profiles）：给一组链顺序起名字。切换方案 = 把方案里的链写回 chains 并
+# 热加载，客户端配置不用动。保存与切换走 Admin API（/admin/profiles）或桌面端
+# 「模型与路由」页的「方案」卡片；生效方案按 chains 与哪个方案一致判定。
+# profiles:
+#   日常:
+#     coding: [glm-5.3, glm-5.3-flash, deepseek-flash, deepv-glm-5.3-flash, gemini-3.8-flash-high]
+
 chains:
   # 唯一对外入口。按能力从强到弱排列，任一档失败（含限流、无权限、
   # 上游 5xx）都自动降级到下一档，客户端始终只调用这个名字。

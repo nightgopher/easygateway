@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/nightgopher/easygateway/internal/corspolicy"
-	"gopkg.in/yaml.v3"
 )
 
 func (r *ConfigReloader) CORSConfig() corspolicy.Config {
@@ -42,26 +41,12 @@ func (r *ConfigReloader) UpdateCORS(origins []string) (corspolicy.Config, error)
 		return corspolicy.Config{}, err
 	}
 	original := append([]byte(nil), data...)
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	// 文本级修改：只重写 allowed_origins 自己的行，注释、空行与其他键一律不动。
+	next, err := editYAML(original, func(editor *yamlEditor) error { return editor.setAllowedOrigins(normalized) })
+	if err != nil {
 		return corspolicy.Config{}, err
 	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return corspolicy.Config{}, fmt.Errorf("configuration must be a YAML mapping")
-	}
-	root := doc.Content[0]
-	corsNode := yamlMapValue(root, "cors")
-	if corsNode == nil || corsNode.Kind != yaml.MappingNode {
-		corsNode = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		setYAMLMapValue(root, "cors", corsNode)
-	}
-	list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-	for _, origin := range normalized {
-		list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: origin})
-	}
-	setYAMLMapValue(corsNode, "allowed_origins", list)
-	data, err = yaml.Marshal(&doc)
-	if err != nil {
+	if err := verifyEditedConfig(next, cfg); err != nil {
 		return corspolicy.Config{}, err
 	}
 	current, err := os.ReadFile(r.path)
@@ -71,30 +56,11 @@ func (r *ConfigReloader) UpdateCORS(origins []string) (corspolicy.Config, error)
 	if !bytes.Equal(current, original) {
 		return corspolicy.Config{}, fmt.Errorf("providers.yaml changed while editing; reload and retry")
 	}
-	if err := writeConfigAtomic(r.path, data); err != nil {
+	if err := writeConfigAtomic(r.path, next); err != nil {
 		return corspolicy.Config{}, err
 	}
 	r.apply(candidate)
 	return cfg.CORS, nil
-}
-
-func yamlMapValue(node *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
-			return node.Content[i+1]
-		}
-	}
-	return nil
-}
-
-func setYAMLMapValue(node *yaml.Node, key string, value *yaml.Node) {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
-			node.Content[i+1] = value
-			return
-		}
-	}
-	node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 }
 
 func writeConfigAtomic(path string, data []byte) error {

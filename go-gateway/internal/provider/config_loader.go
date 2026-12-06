@@ -30,6 +30,11 @@ type ProviderConfig struct {
 	FirstOutputTimeoutSeconds          int    `yaml:"first_output_timeout_seconds,omitempty"`
 	ReasoningFirstOutputTimeoutSeconds int    `yaml:"reasoning_first_output_timeout_seconds,omitempty"`
 	RateLimitScope                     string `yaml:"rate_limit_scope,omitempty"`
+	// Catalog 是 models.dev 目录里的 provider id。留空时按上游地址推断（仅 openai /
+	// anthropic 类型）；地址区分不了（按量与套餐共用主机、只写了主机名而主机下有
+	// 多个条目）或类型不参与推断时，在这里写明。目录只用来补全模型条目里留空的
+	// 能力、模态、token 上限与单价，见 model_catalog.go。
+	Catalog string `yaml:"catalog,omitempty"`
 	// Channel 是账号渠道名（type: channel 时必填）。账号渠道的凭据由交互式登录
 	// 产生，不存在 api_key_env，因此构造实例由 main 注入的工厂完成。
 	Channel string        `yaml:"channel,omitempty"`
@@ -68,6 +73,9 @@ type ProvidersConfig struct {
 	CORS      corspolicy.Config   `yaml:"cors,omitempty"`
 	Providers []ProviderConfig    `yaml:"providers"`
 	Chains    map[string][]string `yaml:"chains"`
+	// Profiles 是命名方案：每个方案保存若干条链的顺序。客户端只调用链名，所以
+	// 切换方案等于把方案的链写回 chains 再热加载，客户端配置不用动。
+	Profiles map[string]map[string][]string `yaml:"profiles,omitempty"`
 }
 
 // ProviderRegistry 提供商注册表
@@ -122,6 +130,12 @@ func LoadProvidersConfig(path string) (*ProvidersConfig, error) {
 	return parseProvidersConfig(data)
 }
 
+// ParseProvidersConfig 解析内存中的 providers.yaml 内容，供不经过落盘的调用方
+// （如配置包预检）使用。
+func ParseProvidersConfig(data []byte) (*ProvidersConfig, error) {
+	return parseProvidersConfig(data)
+}
+
 func parseProvidersConfig(data []byte) (*ProvidersConfig, error) {
 	var cfg ProvidersConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -142,6 +156,9 @@ func parseProvidersConfig(data []byte) (*ProvidersConfig, error) {
 			return nil, fmt.Errorf("provider %s: %w", p.Name, err)
 		}
 	}
+	// 目录补全放在解析之后、校验与构造之前：所有调用方（热加载、配置检查、导入
+	// 预检）看到的是同一份补全后的配置；目录未加载时这一步什么都不做。
+	applyModelCatalog(&cfg)
 	return &cfg, nil
 }
 
@@ -213,7 +230,8 @@ func providerAPIKeyFromEnv(envKey string) string {
 		keys = append(keys, "ALIYUN_MAAS_API_KEY", "DASHSCOPE_API_KEY")
 	}
 	for _, key := range keys {
-		if value := os.Getenv(key); value != "" {
+		// 经 envValue 取值：热加载时能读到 .env 里新增或轮换后的 key。
+		if value, _ := envValue(key); value != "" {
 			return value
 		}
 	}

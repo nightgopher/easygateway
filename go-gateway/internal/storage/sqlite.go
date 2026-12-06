@@ -57,6 +57,13 @@ func NewSQLiteStore(dbPath string, logger *log.Logger) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("init archive schema: %w", err)
 	}
 
+	// 会话索引（conversation_sessions / conversation_requests）：只存元数据，
+	// 会话视图的查询不碰归档正文。两张都是新表，启动时建表不扫描已有数据。
+	if err := initSessionSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("init session schema: %w", err)
+	}
+
 	// 记忆表（agent_memories）同样物理隔离：记忆长期存活，保留策略独立。
 	if err := initMemorySchema(db); err != nil {
 		db.Close()

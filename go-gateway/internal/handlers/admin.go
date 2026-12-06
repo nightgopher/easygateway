@@ -23,6 +23,9 @@ type AdminHandler struct {
 	collector  *metrics.Collector
 	logger     *log.Logger
 	dailyStats DailyStatsSource // 可为 nil：无持久化时历史端点返回 503
+	// reloader 可为 nil：设置后链顺序的改动会写回 providers.yaml（重启不丢），
+	// 未设置时只改运行时。
+	reloader *provider.ConfigReloader
 }
 
 // NewAdminHandler 创建管理面板 handler
@@ -33,6 +36,11 @@ func NewAdminHandler(router *provider.Router, collector *metrics.Collector, logg
 		logger:     logger,
 		dailyStats: dailyStats,
 	}
+}
+
+// SetConfigReloader 让路由优先级的改动持久化到 providers.yaml。
+func (h *AdminHandler) SetConfigReloader(reloader *provider.ConfigReloader) {
+	h.reloader = reloader
 }
 
 // HandleDashboard GET /admin/dashboard
@@ -330,19 +338,27 @@ type routeUpdateRequest struct {
 }
 
 // HandleUpdateRoute PUT /admin/routes/:model changes failover priority while
-// requiring the same provider set as the current route.
+// requiring the same provider set as the current route. With a config reloader
+// the new order is saved to providers.yaml; otherwise it is runtime-only and
+// the next reload brings the file's order back.
 func (h *AdminHandler) HandleUpdateRoute(c *gin.Context) {
 	var request routeUpdateRequest
 	if err := c.ShouldBindJSON(&request); err != nil || len(request.Providers) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "providers must be a non-empty array"})
 		return
 	}
-	if err := h.router.SetChainOrder(c.Param("model"), request.Providers); err != nil {
+	model := c.Param("model")
+	if h.reloader != nil {
+		if err := h.reloader.UpdateChains(map[string][]string{model: request.Providers}); err != nil {
+			h.writeControlError(c, err)
+			return
+		}
+	} else if err := h.router.SetChainOrder(model, request.Providers); err != nil {
 		h.writeControlError(c, err)
 		return
 	}
 	for _, route := range h.router.ListRouteStatuses() {
-		if route.Model == c.Param("model") {
+		if route.Model == model {
 			c.JSON(http.StatusOK, route)
 			return
 		}

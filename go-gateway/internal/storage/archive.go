@@ -65,9 +65,10 @@ func initArchiveSchema(db *sql.DB) error {
 	return nil
 }
 
-// SaveArchive persists a single conversation archive.
+// SaveArchive persists a single conversation archive. 带会话标识的归档会顺手记入
+// 会话索引；索引失败只记日志，不影响归档本体——索引是派生数据，可以回填重建。
 func (s *SQLiteStore) SaveArchive(a archive.Archive) error {
-	_, err := s.db.Exec(`
+	result, err := s.db.Exec(`
 		INSERT INTO conversation_archives
 			(timestamp, request_id, protocol, model, provider, is_stream,
 			 status, status_code, input_tokens, output_tokens,
@@ -82,8 +83,18 @@ func (s *SQLiteStore) SaveArchive(a archive.Archive) error {
 	)
 	if err != nil {
 		s.logger.Printf("SaveArchive error: %v", err)
+		return err
 	}
-	return err
+	key := SessionKey(a.SessionID, a.ConversationID)
+	if key == "" {
+		return nil
+	}
+	if archiveID, err := result.LastInsertId(); err == nil {
+		if err := s.indexSession(archiveID, key, a); err != nil {
+			s.logger.Printf("Session index error (archive %d kept): %v", archiveID, err)
+		}
+	}
+	return nil
 }
 
 // QueryArchives returns a page of archives ordered newest-first, plus the total
@@ -178,7 +189,11 @@ func (s *SQLiteStore) CleanupArchives(days int) error {
 	if err == nil && n > 0 {
 		s.logger.Printf("Cleaned up %d old archives", n)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// 会话索引跟着归档本体一起过期。
+	return s.deleteSessionsBefore(cutoff)
 }
 
 func scanArchives(rows *sql.Rows) ([]archive.Archive, error) {
