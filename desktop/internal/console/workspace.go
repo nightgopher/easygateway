@@ -145,7 +145,7 @@ func (a *App) marketView(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c, &a.marketQuery).Label("搜索市场").Grow(1)
+		ui.SearchField(c, &a.marketQuery).Label("搜索技能市场").Placeholder("搜索技能市场").Grow(1)
 		if sections := a.marketSectionOptions(); len(sections) > 0 {
 			if ui.Select(c, &a.marketSection, sections).Label("分类").Disabled(a.busy != "").Changed() {
 				a.marketPage = 1
@@ -187,7 +187,7 @@ func (a *App) marketRow(c *ui.Context, s MarketSkill) {
 	}
 	_, installedAlready := a.marketInstalledByName(s.Name)
 	ui.Column(c.Key(fmt.Sprintf("market-%d", s.ID))).Children(func() {
-		row(c, func() {
+		compactRow(c, func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).Bold().Grow(1).MinWidth(0).SingleLine()
 				if s.Version != "" {
@@ -340,7 +340,7 @@ func (a *App) modelPickerModal(c *ui.Context) {
 	ui.Modal(c, &a.modelPickerOpen, func() {
 		ui.Column(c).Width(640).Gap(14).Children(func() {
 			ui.Text(c, "选择模型").FontSize(20).Bold()
-			if ui.SearchField(c, &a.modelPickerFilter).Label("搜索模型").FillWidth().AutoFocus().Changed() {
+			if ui.SearchField(c, &a.modelPickerFilter).Label("搜索模型").Placeholder("搜索模型").FillWidth().AutoFocus().Changed() {
 				a.modelPickerList = ui.ListState{}
 			}
 			models := a.filteredChatModels()
@@ -385,7 +385,7 @@ func (a *App) repoSkillsView(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c, &a.skillFilter).Label("搜索技能").Grow(1)
+		ui.SearchField(c, &a.skillFilter).Label("搜索技能").Placeholder("搜索技能").Grow(1)
 		if tags := a.skillTagOptions(); len(tags) > 0 {
 			ui.Select(c, &a.skillTag, tags).Label("标签筛选").Disabled(a.busy != "")
 		}
@@ -477,7 +477,7 @@ func (a *App) skillRow(c *ui.Context, s Skill) {
 	}
 	stateText, installed := a.skillInstallState(s)
 	ui.Column(c.Key(s.ID)).Children(func() {
-		row(c, func() {
+		compactRow(c, func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				value := a.skillSelection[s.ID]
 				if ui.Checkbox(c, &value, name).Grow(1).Disabled(a.busy != "").Changed() {
@@ -570,10 +570,45 @@ func (a *App) saveSkills() {
 		}, nil
 	})
 }
+
+// memoryStatusOptions 是记忆页状态筛选的选项：下拉里显示中文标签，发给网关的
+// 是状态值。
+var memoryStatusOptions = []struct{ Label, Value string }{
+	{"全部", "all"},
+	{"待确认", "candidate"},
+	{"已生效", "active"},
+	{"已停用", "retired"},
+}
+
+func memoryStatusLabel(value string) string {
+	for _, opt := range memoryStatusOptions {
+		if opt.Value == value {
+			return opt.Label
+		}
+	}
+	return value
+}
+
+func memoryStatusValue(label string) string {
+	for _, opt := range memoryStatusOptions {
+		if opt.Label == label {
+			return opt.Value
+		}
+	}
+	return label
+}
+
 func (a *App) memoryView(c *ui.Context) {
+	// 下拉里显示中文标签，发给网关的仍是状态值。
+	statusLabelValue := memoryStatusLabel(a.memoryFilter)
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "状态筛选").TextColor(c.Theme().TextMuted)
-		if ui.Select(c, &a.memoryFilter, []string{"all", "candidate", "active", "retired"}).Label("记忆状态").Disabled(a.busy != "").Changed() {
+		ui.Text(c, "状态").TextColor(c.Theme().TextMuted)
+		labels := make([]string, 0, len(memoryStatusOptions))
+		for _, opt := range memoryStatusOptions {
+			labels = append(labels, opt.Label)
+		}
+		if ui.Select(c, &statusLabelValue, labels).Label("记忆状态").Disabled(a.busy != "").Changed() {
+			a.memoryFilter = memoryStatusValue(statusLabelValue)
 			a.reload()
 		}
 		ui.Spacer(c)
@@ -587,7 +622,7 @@ func (a *App) memoryView(c *ui.Context) {
 					status(c, m.Status)
 					muted(c, memoryScopeLabel(m))
 					ui.Spacer(c)
-					meta(c, m.Updated)
+					meta(c, "更新于 "+shortTime(m.Updated))
 					if m.Status == "candidate" {
 						ui.Button(c, "确认生效").Label(fmt.Sprintf("确认记忆 %d", m.ID)).Disabled(a.busy != "").OnClick(func() { a.mutate("正在确认记忆", "POST", fmt.Sprintf("/memories/%d/confirm", m.ID), nil) })
 					}
@@ -673,7 +708,9 @@ func (a *App) addMemory() {
 	})
 }
 func (a *App) settingsView(c *ui.Context) {
-	ui.Scroll(c).Grow(1).Gap(16).Children(func() {
+	// 滚动状态由设置页自己持有：不跟踪时它挂在元素在界面树里的位置上，会和
+	// 同一位置上的概览页滚动区共用，带着那一页的滚动位置出现。
+	ui.Scroll(c).TrackScroll(&a.settingsScroll).Grow(1).Gap(16).Children(func() {
 		a.updateCenterView(c)
 		if a.privacyAvailable {
 			card(c, func() {
@@ -843,8 +880,12 @@ func (a *App) updateCenterView(c *ui.Context) {
 		}
 		if log := a.updateStatus.ApplyLog; log != nil && strings.TrimSpace(log.Tail) != "" {
 			ui.Divider(c)
-			ui.Textf(c, "上次更新 %s：", log.UpdatedAt).FontSize(13).Bold()
-			ui.Text(c, truncateLines(log.Tail, 8)).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+			// 更新日志有几十行，收进折叠面板：设置页首屏默认只留一句摘要。
+			ui.Collapsible(c, "上次更新 "+shortTime(log.UpdatedAt)+" · 查看日志", &a.updateLogOpen, func() {
+				ui.Scroll(c).MaxHeight(260).Children(func() {
+					ui.Text(c, log.Tail).FontSize(12).TextColor(c.Theme().TextMuted).Selectable()
+				})
+			})
 		}
 	})
 }
