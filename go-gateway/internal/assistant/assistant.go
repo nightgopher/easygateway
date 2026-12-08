@@ -46,12 +46,78 @@ type Assistant struct {
 	mu        sync.Mutex
 	agents    map[string]*piagent.Agent
 	build     func(modelID, system string) *piagent.Agent
+	provider  *effortOpenAIProvider
 	system    string
 	defaultM  string
 	available []string
 	catalog   func() []ModelOption
 	memories  memory.Store
 	log       *log.Logger
+}
+
+// ChatOptions controls per-turn model and reasoning settings.
+type ChatOptions struct {
+	Model           string
+	ReasoningEffort string
+}
+
+// NormalizeReasoningEffort trims, lowercases, and validates an optional
+// reasoning_effort value. Empty string means use model/provider defaults.
+func NormalizeReasoningEffort(raw string) (string, error) {
+	effort := strings.ToLower(strings.TrimSpace(raw))
+	if err := (providers.ThinkingOptions{Effort: effort}).Validate("openai"); err != nil {
+		return "", fmt.Errorf("不支持的思考强度 %q（可选：minimal, low, medium, high, xhigh, max, none 或留空使用默认）", raw)
+	}
+	return effort, nil
+}
+
+// effortOpenAIProvider wraps OpenAIProvider so per-turn reasoning_effort can be
+// switched without recreating the agent or losing conversation history.
+type effortOpenAIProvider struct {
+	apiKey    string
+	baseURL   string
+	mu        sync.Mutex
+	effort    string
+	delegates map[string]*providers.OpenAIProvider
+}
+
+func newEffortOpenAIProvider(apiKey, baseURL string) *effortOpenAIProvider {
+	return &effortOpenAIProvider{
+		apiKey:    apiKey,
+		baseURL:   baseURL,
+		delegates: map[string]*providers.OpenAIProvider{},
+	}
+}
+
+func (p *effortOpenAIProvider) SetEffort(effort string) {
+	p.mu.Lock()
+	p.effort = effort
+	p.mu.Unlock()
+}
+
+func (p *effortOpenAIProvider) current() *providers.OpenAIProvider {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d, ok := p.delegates[p.effort]; ok {
+		return d
+	}
+	var opts []providers.ThinkingOptions
+	if p.effort != "" {
+		opts = append(opts, providers.ThinkingOptions{Effort: p.effort})
+	}
+	d := providers.NewOpenAIProvider(p.apiKey, p.baseURL, opts...)
+	p.delegates[p.effort] = d
+	return d
+}
+
+func (p *effortOpenAIProvider) Name() string { return "openai" }
+
+func (p *effortOpenAIProvider) Stream(ctx context.Context, req ai.StreamRequest) (*ai.EventStream, error) {
+	return p.current().Stream(ctx, req)
+}
+
+func (p *effortOpenAIProvider) StreamSimple(ctx context.Context, req ai.SimpleStreamRequest) (*ai.EventStream, error) {
+	return p.current().StreamSimple(ctx, req)
 }
 
 // New builds the resident agent. The LLM transport points back at the
@@ -61,8 +127,9 @@ func New(cfg Config, memories memory.Store, logger *log.Logger) (*Assistant, err
 	if logger == nil {
 		logger = log.New(nil, "", 0)
 	}
+	effortProvider := newEffortOpenAIProvider(cfg.APIKey, cfg.BaseURL)
 	registry := providers.NewRegistry()
-	registry.Register(providers.NewOpenAIProvider(cfg.APIKey, cfg.BaseURL))
+	registry.Register(effortProvider)
 	available := dedupeModels(append([]string{cfg.Model}, cfg.Models...))
 
 	system := cfg.System
@@ -87,6 +154,7 @@ func New(cfg Config, memories memory.Store, logger *log.Logger) (*Assistant, err
 	return &Assistant{
 		agents:    map[string]*piagent.Agent{cfg.Model: build(cfg.Model, system)},
 		build:     build,
+		provider:  effortProvider,
 		system:    system,
 		defaultM:  cfg.Model,
 		available: available,
@@ -181,8 +249,18 @@ type StreamUpdate struct {
 // ("" = default), forwarding streamed updates. 序列化执行：同一模型的
 // 会话历史在实例内，个人场景单并发足够。
 func (a *Assistant) Chat(ctx context.Context, message, model string, onUpdate func(StreamUpdate)) (string, error) {
+	return a.ChatWithOptions(ctx, message, ChatOptions{Model: model}, onUpdate)
+}
+
+// ChatWithOptions runs one user turn with optional model and reasoning effort overrides.
+func (a *Assistant) ChatWithOptions(ctx context.Context, message string, opts ChatOptions, onUpdate func(StreamUpdate)) (string, error) {
+	effort, err := NormalizeReasoningEffort(opts.ReasoningEffort)
+	if err != nil {
+		return "", err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	model := opts.Model
 	if model == "" {
 		model = a.defaultM
 	}
@@ -193,6 +271,9 @@ func (a *Assistant) Chat(ctx context.Context, message, model string, onUpdate fu
 	if !ok {
 		agent = a.build(model, a.system)
 		a.agents[model] = agent
+	}
+	if a.provider != nil {
+		a.provider.SetEffort(effort)
 	}
 
 	events, err := agent.PromptStream(ctx, ai.NewTextUserMessage(message))

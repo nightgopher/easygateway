@@ -38,20 +38,27 @@ func (h *AssistantHandler) HandleModels(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"default": h.assistant.DefaultModel(), "models": models, "model_options": options})
 }
 
-// HandleChat POST /admin/assistant/chat {message, model?} → SSE 流。
-// model 缺省用 ASSISTANT_MODEL；事件形如 data: {"type":"text_delta","content":"..."} /
-// tool_start / tool_end，结束帧 data: {"type":"done","content":"最终回复"} 或 {"type":"error"}。
+// HandleChat POST /admin/assistant/chat {message, model?, reasoning_effort?} → SSE 流。
+// model 缺省用 ASSISTANT_MODEL；reasoning_effort 缺省使用模型默认思考强度；
+// 事件形如 data: {"type":"text_delta","content":"..."} / tool_start / tool_end，
+// 结束帧 data: {"type":"done","content":"最终回复"} 或 {"type":"error"}。
 func (h *AssistantHandler) HandleChat(c *gin.Context) {
 	if h.assistant == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "助理未启用（ASSISTANT_ENABLED=true + ASSISTANT_MODEL）"})
 		return
 	}
 	var req struct {
-		Message string `json:"message"`
-		Model   string `json:"model"`
+		Message         string `json:"message"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoning_effort"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.Message == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体需要 {\"message\": \"...\"}"})
+		return
+	}
+	effort, err := assistant.NormalizeReasoningEffort(req.ReasoningEffort)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -73,7 +80,10 @@ func (h *AssistantHandler) HandleChat(c *gin.Context) {
 		flusher.Flush()
 	}
 
-	final, err := h.assistant.Chat(c.Request.Context(), req.Message, req.Model, func(update assistant.StreamUpdate) {
+	final, err := h.assistant.ChatWithOptions(c.Request.Context(), req.Message, assistant.ChatOptions{
+		Model:           req.Model,
+		ReasoningEffort: effort,
+	}, func(update assistant.StreamUpdate) {
 		if update.Type == "text_delta" {
 			writeEvent(map[string]any{"type": "text_delta", "content": update.Content})
 			return

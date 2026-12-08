@@ -294,6 +294,7 @@ func (s *Store) persist(next diskState) error {
 // Prefs 是桌面端的 UI 偏好（低频、可丢失，丢失不影响功能）。
 type Prefs struct {
 	ChatModel     string `json:"chat_model,omitempty"`
+	ChatEffort    string `json:"chat_effort,omitempty"`
 	SkillSource   string `json:"skill_source,omitempty"`
 	ModelCategory string `json:"model_category,omitempty"`
 	MarketSection string `json:"market_section,omitempty"`
