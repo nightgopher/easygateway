@@ -121,7 +121,7 @@ type App struct {
 	connSelect                                                            string
 	chatModels                                                            []string
 	chatModelOptions                                                      map[string]ChatModelOption
-	chatModel, chatDefault                                                string
+	chatModel, chatDefault, chatEffort                                    string
 	chatList                                                              ui.ScrollState
 	editorOpen                                                            bool
 	editorKind, editorTitle, editorID, editorName, editorURL, editorToken string
@@ -140,6 +140,7 @@ type App struct {
 func New(store *connection.Store) *App {
 	a := &App{store: store, profiles: store.State(), page: "connections", logLimit: "50", logSelected: -1,
 		logSplitHeight: 380,
+		chatEffort:     chatEffortDefaultOption,
 		memoryScope:    "global", memoryFilter: "all", skillSelection: map[string]bool{}, skillTag: skillsTagAll,
 		modelCategory: modelCategoryAll, marketSection: marketSectionAll,
 		skillExpanded: map[string]bool{}, skillSource: skillSourceRepo, marketSort: "推荐", marketPage: 1, statsDays: 7,
@@ -175,12 +176,16 @@ func (a *App) applyPrefs() {
 	if prefs.ChatModel != "" {
 		a.chatModel = prefs.ChatModel
 	}
+	if label, ok := chatEffortLabelForValue(prefs.ChatEffort); ok {
+		a.chatEffort = label
+	}
 }
 
 // savePrefs 把需要记住的 UI 状态写本地（尽力而为）。
 func (a *App) savePrefs() {
 	a.store.SavePrefs(connection.Prefs{
 		ChatModel:     a.chatModel,
+		ChatEffort:    a.chatEffortParam(),
 		SkillSource:   a.skillSource,
 		ModelCategory: a.modelCategory,
 		MarketSection: a.marketSection,
@@ -653,11 +658,52 @@ func (a *App) routeOrderFor(model string) []string {
 	return nil
 }
 
+const chatEffortDefaultOption = "思考 · 默认"
+
+var chatEffortOptions = []struct {
+	label string
+	value string
+}{
+	{label: chatEffortDefaultOption, value: ""},
+	{label: "思考 · 极低", value: "minimal"},
+	{label: "思考 · 低", value: "low"},
+	{label: "思考 · 中", value: "medium"},
+	{label: "思考 · 高", value: "high"},
+	{label: "思考 · 极高", value: "xhigh"},
+}
+
+var chatEffortLabels = []string{
+	chatEffortDefaultOption,
+	"思考 · 极低",
+	"思考 · 低",
+	"思考 · 中",
+	"思考 · 高",
+	"思考 · 极高",
+}
+
+func chatEffortLabelForValue(value string) (string, bool) {
+	for _, opt := range chatEffortOptions {
+		if opt.value == value {
+			return opt.label, true
+		}
+	}
+	return "", false
+}
+
 func (a *App) chatModelParam() string {
 	if a.chatModel == chatDefaultOption {
 		return ""
 	}
 	return a.chatModel
+}
+
+func (a *App) chatEffortParam() string {
+	for _, opt := range chatEffortOptions {
+		if opt.label == a.chatEffort {
+			return opt.value
+		}
+	}
+	return ""
 }
 
 func (a *App) resetHost() {

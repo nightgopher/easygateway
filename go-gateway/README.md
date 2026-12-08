@@ -447,7 +447,7 @@ Provider 熔断默认在连续 3 次可重试上游失败后打开，30 秒后�
 | 方法 | 端点 | 契约 |
 |---|---|---|
 | GET | `/admin/assistant/models` | 返回 `default` 和可选 `models` |
-| POST | `/admin/assistant/chat` | body 为 `{"message":"...","model":"可选模型 ID"}`；省略 model 使用默认值 |
+| POST | `/admin/assistant/chat` | body 为 `{"message":"...","model":"可选模型 ID","reasoning_effort":"可选思考强度"}`；省略 `model` 用默认值，省略 `reasoning_effort` 用模型默认（支持 `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`） |
 | GET / PUT | `/admin/assistant/prompt` | 查询 / 更新人设；空串恢复默认，更新会重建内存会话 |
 | GET / POST | `/admin/assistant/feedback` | 查询 / 提交回复反馈 |
 

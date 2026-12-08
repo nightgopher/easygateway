@@ -1092,6 +1092,12 @@ func (a *App) assistantView(c *ui.Context) {
 		if a.chatDefault != "" && a.chatModel == chatDefaultOption {
 			muted(c, "默认 "+a.chatDefault)
 		}
+		if a.chatEffort == "" {
+			a.chatEffort = chatEffortDefaultOption
+		}
+		if ui.Select(c, &a.chatEffort, chatEffortLabels).Label("思考强度").Disabled(a.busy != "").Changed() {
+			a.savePrefs()
+		}
 		ui.Spacer(c)
 		if a.chatReply != "" {
 			ui.Button(c, "复制回复").OnClick(func() { c.WriteClipboard(a.chatReply) })
@@ -1175,6 +1181,9 @@ func (a *App) sendChat() {
 		body := map[string]string{"message": message}
 		if model := a.chatModelParam(); model != "" {
 			body["model"] = model
+		}
+		if effort := a.chatEffortParam(); effort != "" {
+			body["reasoning_effort"] = effort
 		}
 		err := c.Stream(ctx, "/assistant/chat", body, func(data []byte) bool {
 			var e Event

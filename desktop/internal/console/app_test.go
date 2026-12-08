@@ -67,6 +67,14 @@ func fixture(t *testing.T) (*App, chan func(), chan string) {
 				fmt.Fprintln(w, `data: {"phase":"done","name":"market-demo","display_name":"市场示例"}`)
 				f.Flush()
 			}
+		case "/admin/assistant/chat":
+			w.Header().Set("Content-Type", "text/event-stream")
+			if f, ok := w.(http.Flusher); ok {
+				fmt.Fprint(w, "data: {\"type\":\"text_delta\",\"content\":\"收到\"}\n\n")
+				f.Flush()
+				fmt.Fprint(w, "data: {\"type\":\"done\",\"content\":\"收到\"}\n\n")
+				f.Flush()
+			}
 		case "/admin/skills/market/install-jobs":
 			w.Write([]byte(`{"enabled":true,"job_id":"ij-1"}`))
 		case "/admin/skills/market/installed":
@@ -300,21 +308,22 @@ func TestPrefsApplyAndRejectInvalid(t *testing.T) {
 	}
 	store.SavePrefs(connection.Prefs{
 		ChatModel:     "glm-5.3-flash",
+		ChatEffort:    "low",
 		SkillSource:   skillSourceMarket,
 		ModelCategory: "向量",
 		MarketSection: "开发工具",
 	})
 	a := New(store)
 	a.applyPrefs()
-	if a.chatModel != "glm-5.3-flash" || a.skillSource != skillSourceMarket || a.modelCategory != "向量" || a.marketSection != "开发工具" {
+	if a.chatModel != "glm-5.3-flash" || a.chatEffortParam() != "low" || a.skillSource != skillSourceMarket || a.modelCategory != "向量" || a.marketSection != "开发工具" {
 		t.Fatalf("prefs not applied: %+v", a)
 	}
 	// 非法值回退默认；未设置的不覆盖。
-	store.SavePrefs(connection.Prefs{SkillSource: "bogus", ModelCategory: "bogus"})
+	store.SavePrefs(connection.Prefs{ChatEffort: "bogus", SkillSource: "bogus", ModelCategory: "bogus"})
 	b := New(store)
 	b.applyPrefs()
-	if b.skillSource != skillSourceRepo || b.modelCategory != modelCategoryAll {
-		t.Fatalf("invalid prefs should fall back: %q %q", b.skillSource, b.modelCategory)
+	if b.chatEffort != chatEffortDefaultOption || b.skillSource != skillSourceRepo || b.modelCategory != modelCategoryAll {
+		t.Fatalf("invalid prefs should fall back: %q %q %q", b.chatEffort, b.skillSource, b.modelCategory)
 	}
 }
 
@@ -337,6 +346,44 @@ func TestAssistantModelPickerSearchesChannelWithoutRenamingModel(t *testing.T) {
 	tt.Frame()
 	if a.chatModel != "mimo-model" || a.modelPickerOpen {
 		t.Fatal("model ID changed")
+	}
+}
+
+func TestAssistantChatSendsReasoningEffort(t *testing.T) {
+	a, queue, requests := fixture(t)
+	a.page = "assistant"
+	a.loaded = true
+	a.chatModel = "gemini-4-hydrogen-xhigh"
+	a.chatEffort = "思考 · 低"
+	a.chatInput = "你好"
+	a.sendChat()
+	await(t, a, queue)
+
+	got := <-requests
+	if !strings.HasPrefix(got, "POST /admin/assistant/chat ") {
+		t.Fatalf("unexpected request: %s", got)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(got, "POST /admin/assistant/chat ")), &payload); err != nil {
+		t.Fatalf("decode chat body: %v", err)
+	}
+	if payload["reasoning_effort"] != "low" || payload["model"] != "gemini-4-hydrogen-xhigh" {
+		t.Fatalf("unexpected chat payload: %+v", payload)
+	}
+
+	// 恢复默认时不应发送 reasoning_effort 字段。
+	a.chatEffort = chatEffortDefaultOption
+	a.chatInput = "再来一次"
+	a.sendChat()
+	await(t, a, queue)
+
+	got = <-requests
+	payload = nil
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(got, "POST /admin/assistant/chat ")), &payload); err != nil {
+		t.Fatalf("decode second chat body: %v", err)
+	}
+	if _, exists := payload["reasoning_effort"]; exists {
+		t.Fatalf("default effort should omit reasoning_effort: %+v", payload)
 	}
 }
 

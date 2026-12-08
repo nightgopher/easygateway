@@ -213,3 +213,42 @@ func TestDynamicModelCatalogControlsNewAndExistingAgents(t *testing.T) {
 		t.Fatal("unavailable default allowed")
 	}
 }
+
+func TestChatWithOptionsForwardsReasoningEffortAndKeepsAgent(t *testing.T) {
+	type captured struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+	}
+	var got []captured
+	a := newStreamContractAssistant(t, func(w http.ResponseWriter, r *http.Request) {
+		var body captured
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		got = append(got, body)
+		fmt.Fprint(w, streamContractDelta+"data: [DONE]\n\n")
+	})
+
+	agentBefore := a.agents["test-model"]
+	if _, err := a.ChatWithOptions(t.Context(), "第一轮", ChatOptions{ReasoningEffort: "LOW"}, nil); err != nil {
+		t.Fatalf("first turn failed: %v", err)
+	}
+	if _, err := a.ChatWithOptions(t.Context(), "第二轮", ChatOptions{ReasoningEffort: "high"}, nil); err != nil {
+		t.Fatalf("second turn failed: %v", err)
+	}
+	if _, err := a.ChatWithOptions(t.Context(), "第三轮", ChatOptions{}, nil); err != nil {
+		t.Fatalf("third turn failed: %v", err)
+	}
+	if _, err := a.ChatWithOptions(t.Context(), "非法", ChatOptions{ReasoningEffort: "turbo"}, nil); err == nil {
+		t.Fatal("invalid reasoning_effort should be rejected")
+	}
+
+	if len(got) != 3 {
+		t.Fatalf("want 3 upstream requests, got %d", len(got))
+	}
+	if got[0].ReasoningEffort != "low" || got[1].ReasoningEffort != "high" || got[2].ReasoningEffort != "" {
+		t.Fatalf("unexpected reasoning_effort sequence: %+v", got)
+	}
+	if a.agents["test-model"] != agentBefore {
+		t.Fatal("switching reasoning_effort should reuse existing agent instance")
+	}
+}
